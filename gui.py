@@ -53,7 +53,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.7.1"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"

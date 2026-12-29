@@ -238,15 +238,17 @@ class BotFeatures:
         except Exception as exc:
             logger.warning("send message failed: %s", exc)
 
-    async def reply_card(self, channel_id: str, card: List[Dict[str, Any]]) -> None:
+    async def reply_card(self, channel_id: str, card: List[Dict[str, Any]]) -> bool:
         try:
             await self.rest.send_message(
                 channel_id,
                 json.dumps(card, ensure_ascii=False),
                 msg_type=10,
             )
+            return True
         except Exception as exc:
             logger.warning("send card failed: %s", exc)
+            return False
 
     async def user_voice_channel(
         self, guild_id: str, user_id: str
@@ -309,11 +311,17 @@ class BotFeatures:
             or user_id
         )
         lower = content.lower()
-        mention_ids = [
-            str(item)
-            for item in (getattr(msg, "mention", None) or [])
-            if item
-        ]
+        try:
+            mention_ids = [
+                str(item)
+                for item in (getattr(msg, "mention", None) or [])
+                if item
+            ]
+        except Exception:
+            extra = getattr(msg, "extra", None) or {}
+            mention_ids = [
+                str(item) for item in (extra.get("mention") or []) if item
+            ]
         if mention_ids and lower in (ADMIN_ADD_COMMANDS | ADMIN_REMOVE_COMMANDS):
             await self._handle_admin_mentions(
                 channel_id, user_id, lower, mention_ids
@@ -456,7 +464,21 @@ class BotFeatures:
             await self.reply(channel_id, f"❌ 搜索失败：{exc}")
             return
         label = source_label(source or env_str("KOOK_MUSIC_SOURCE", "all"))
-        await self.reply_card(channel_id, search_card(query, tracks, sid, label))
+        sent = await self.reply_card(
+            channel_id, search_card(query, tracks, sid, label)
+        )
+        if not sent:
+            if tracks:
+                lines = [f"**搜索：{query}**"]
+                for index, track in enumerate(tracks[:6], start=1):
+                    lines.append(
+                        f"{index}. {track.title} - {track.artist or '未知歌手'}"
+                        f"（{track.source_label}）"
+                    )
+                lines.append("搜索卡片发送失败，可以先发送 `点歌 歌名`。")
+                await self.reply(channel_id, "\n".join(lines))
+            else:
+                await self.reply(channel_id, "搜索卡片发送失败，请稍后重试。")
         if errors and not tracks:
             await self.reply(channel_id, "⚠️ " + "；".join(errors))
 

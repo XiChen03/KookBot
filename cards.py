@@ -152,20 +152,21 @@ def search_card(
 ) -> List[Dict[str, Any]]:
     modules: List[Dict[str, Any]] = [
         _header(f"🔍 搜索：{query[:40]}"),
-        _context(f"来源：{source_label}　点击右侧「点歌」选择版本"),
+        _context(f"来源：{source_label}　点击下方按钮选择版本"),
     ]
+    track_buttons: List[Dict[str, Any]] = []
     for index, track in enumerate(tracks[:6]):
         vip = " · 可能需会员" if track.vip else ""
         text = (
             f"**{index + 1}. {track.title}**\n"
             f"{track.artist or '未知歌手'} · {track.source_label}{vip}"
         )
-        modules.append(
-            _section(
-                text,
-                accessory=_button("点歌", f"music:pick:{session_id}:{index}"),
-            )
+        modules.append(_section(text))
+        track_buttons.append(
+            _button(f"点歌 {index + 1}", f"music:pick:{session_id}:{index}")
         )
+    for start in range(0, len(track_buttons), 4):
+        modules.append(_buttons(*track_buttons[start : start + 4]))
     if not tracks:
         modules.append(_context("没有搜到结果。"))
     modules.append(
