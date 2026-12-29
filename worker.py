@@ -14,6 +14,7 @@ from app_config import (
     WORKER_STOP_FILE,
     env_bool,
     env_int,
+    env_list,
     env_str,
 )
 from app_logging import setup_logging
@@ -57,6 +58,8 @@ class WorkerState:
             "friend_requests": [],
             "friend_requests_updated": 0.0,
             "owner_ids": [],
+            "admin_ids": [],
+            "member_names": {},
             "guilds": [],
             "last_error": "",
         }
@@ -70,6 +73,10 @@ class WorkerState:
         payload["activity_enabled"] = env_bool("KOOK_ACTIVITY_ENABLED", True)
         payload["activity_interval"] = env_int("KOOK_ACTIVITY_INTERVAL", 600, 60, 86400)
         payload["friend_auto_accept"] = env_bool("KOOK_AUTO_ACCEPT_FRIENDS", False)
+        payload["admin_ids"] = sorted(
+            set(payload.get("owner_ids") or [])
+            | set(env_list("KOOK_ADMIN_IDS"))
+        )
         payload["music"] = self.music.snapshot() if self.music is not None else {}
         payload["updated_at"] = time.time()
         return payload
@@ -405,6 +412,18 @@ async def _run_session(
             if owner:
                 owner_ids.append(str(owner))
             guild_names.append(str(guild.get("name") or guild.get("id") or "未命名"))
+        member_names = {}
+        for guild in guilds:
+            guild_id = str(guild.get("id") or "")
+            if not guild_id:
+                continue
+            try:
+                for member in await rest.fetch_guild_members(guild_id):
+                    if member.id and not member.bot:
+                        member_names[member.id] = member.display_name
+            except KookAPIError as exc:
+                logger.warning("读取服务器成员失败：%s", exc)
+        state.update(member_names=member_names)
 
         game_name = env_str("KOOK_GAME_NAME", "七日世界") or "七日世界"
         raw_game_id = env_str("KOOK_GAME_ID")

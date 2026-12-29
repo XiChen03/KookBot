@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from khl import Event, PublicMessage
 
-from app_config import env_list, env_str
+from app_config import env_list, env_str, update_env_file
 from cards import (
     admin_card,
     help_card,
@@ -25,6 +26,20 @@ logger = logging.getLogger(__name__)
 MENTION_RE = re.compile(r"\(met\)\d+\(met\)")
 ROLE_RE = re.compile(r"\(rol\)\d+\(rol\)")
 CHANNEL_RE = re.compile(r"\(chn\)\d+\(chn\)")
+
+ADMIN_ADD_COMMANDS = {
+    "添加管理员",
+    "添加管理",
+    "新增管理员",
+    "添加",
+}
+ADMIN_REMOVE_COMMANDS = {
+    "移除管理员",
+    "移除管理",
+    "删除管理员",
+    "取消管理员",
+    "移除",
+}
 
 
 def strip_kook_markup(text: str) -> str:
@@ -98,6 +113,8 @@ class BotFeatures:
         self.bot_name = bot_name
         self.bot_id = bot_id
         self.get_status = get_status
+        self._name_cache: Dict[str, str] = {}
+        self._name_cache_at = 0.0
 
     # ----------------------------------------------------------- permissions
 
@@ -106,6 +123,112 @@ class BotFeatures:
 
     def is_admin(self, user_id: Optional[str]) -> bool:
         return bool(user_id) and str(user_id) in self.admin_ids()
+
+    async def _member_name_map(self) -> Dict[str, str]:
+        now = time.time()
+        if self._name_cache and now - self._name_cache_at < 120:
+            return dict(self._name_cache)
+        names: Dict[str, str] = {}
+        try:
+            for guild in await self.rest.fetch_guilds():
+                for member in await self.rest.fetch_guild_members(
+                    str(guild.get("id") or "")
+                ):
+                    if member.id:
+                        names[member.id] = member.display_name
+        except Exception as exc:
+            logger.warning("resolve member names failed: %s", exc)
+            return dict(self._name_cache)
+        if names:
+            self._name_cache = names
+            self._name_cache_at = now
+        return dict(self._name_cache)
+
+    async def _admin_display(self) -> Tuple[List[str], List[str]]:
+        names = await self._member_name_map()
+        owners = [names.get(item, item) for item in sorted(self.owner_ids)]
+        extras = [
+            f"{names.get(item, item)}（{item}）" if names.get(item) else item
+            for item in sorted(self.admin_ids() - self.owner_ids)
+        ]
+        return owners, extras
+
+    async def _admin_card_names(self) -> List[str]:
+        owners, extras = await self._admin_display()
+        return owners + extras
+
+    def _save_extra_admins(self, ids: Set[str]) -> None:
+        update_env_file({"KOOK_ADMIN_IDS": ",".join(sorted(ids))})
+
+    async def _handle_admin_mentions(
+        self,
+        channel_id: str,
+        sender_id: str,
+        lower: str,
+        mention_ids: Sequence[str],
+    ) -> None:
+        targets = [
+            str(item)
+            for item in mention_ids
+            if item and str(item) != self.bot_id
+        ]
+        if not targets:
+            await self.reply(channel_id, "请 @ 要操作的用户。")
+            return
+        removing = lower in ADMIN_REMOVE_COMMANDS
+        if removing and any(item in self.owner_ids for item in targets):
+            await self.reply(channel_id, "此用户为总管理员无法移除")
+            return
+        if not self.is_admin(sender_id):
+            await self.reply(channel_id, "❌ 没有管理员权限")
+            return
+        names = await self._member_name_map()
+
+        def label(user_id: str) -> str:
+            return names.get(user_id, user_id)
+
+        if not removing:
+            current = set(env_list("KOOK_ADMIN_IDS"))
+            added: List[str] = []
+            already_owner: List[str] = []
+            already: List[str] = []
+            for item in targets:
+                if item in self.owner_ids:
+                    already_owner.append(item)
+                elif item in current:
+                    already.append(item)
+                else:
+                    current.add(item)
+                    added.append(item)
+            if added:
+                self._save_extra_admins(current)
+            parts: List[str] = []
+            if added:
+                parts.append("✅ 已添加管理员：" + "、".join(label(item) for item in added))
+            if already_owner:
+                parts.append("ℹ️ 已经是总管理员：" + "、".join(label(item) for item in already_owner))
+            if already:
+                parts.append("ℹ️ 已经是管理员：" + "、".join(label(item) for item in already))
+            await self.reply(channel_id, "\n".join(parts) or "未改动管理员。")
+            return
+
+        current = set(env_list("KOOK_ADMIN_IDS"))
+        removed: List[str] = []
+        missing: List[str] = []
+        for item in targets:
+            if item in current:
+                current.discard(item)
+                removed.append(item)
+            else:
+                missing.append(item)
+        if removed:
+            self._save_extra_admins(current)
+        parts = []
+        if removed:
+            parts.append("✅ 已移除管理员：" + "、".join(label(item) for item in removed))
+        if missing:
+            parts.append("ℹ️ 不是额外管理员：" + "、".join(label(item) for item in missing))
+        await self.reply(channel_id, "\n".join(parts) or "未改动管理员。")
 
     # ---------------------------------------------------------------- helpers
 
@@ -186,6 +309,16 @@ class BotFeatures:
             or user_id
         )
         lower = content.lower()
+        mention_ids = [
+            str(item)
+            for item in (getattr(msg, "mention", None) or [])
+            if item
+        ]
+        if mention_ids and lower in (ADMIN_ADD_COMMANDS | ADMIN_REMOVE_COMMANDS):
+            await self._handle_admin_mentions(
+                channel_id, user_id, lower, mention_ids
+            )
+            return
 
         # Menus and help
         if lower in {"帮助", "菜单", "help", "点歌帮助", "音乐菜单", "指令"}:
@@ -195,19 +328,24 @@ class BotFeatures:
             await self._send_status(channel_id)
             return
         if lower in {"管理", "管理菜单", "管理员菜单"}:
+            is_admin = self.is_admin(user_id)
+            admins = await self._admin_card_names() if is_admin else []
             await self.reply_card(
                 channel_id,
                 admin_card(
-                    is_admin=self.is_admin(user_id),
-                    admins=sorted(self.admin_ids()),
+                    is_admin=is_admin,
+                    admins=admins,
                 ),
             )
             return
         if lower in {"管理员列表", "管理列表"}:
-            await self.reply(
-                channel_id,
-                "**管理员**：" + ("、".join(sorted(self.admin_ids())) if self.admin_ids() else "无"),
-            )
+            owners, extras = await self._admin_display()
+            lines = []
+            if owners:
+                lines.append("**总管理员**：" + "、".join(owners))
+            if extras:
+                lines.append("**额外管理员**：" + "、".join(extras))
+            await self.reply(channel_id, "\n".join(lines) or "**管理员**：无")
             return
         if lower in {"队列", "播放列表", "歌单"}:
             await self._send_queue(channel_id)
@@ -511,11 +649,13 @@ class BotFeatures:
             await self._send_status(channel_id)
             return
         if value == "menu:admin":
+            is_admin = self.is_admin(user_id)
+            admins = await self._admin_card_names() if is_admin else []
             await self.reply_card(
                 channel_id,
                 admin_card(
-                    is_admin=self.is_admin(user_id),
-                    admins=sorted(self.admin_ids()),
+                    is_admin=is_admin,
+                    admins=admins,
                 ),
             )
             return

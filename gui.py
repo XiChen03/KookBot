@@ -53,18 +53,18 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 
-BG = "#F3F6FB"
+BG = "#FFF4F9"
 CARD = "#FFFFFF"
-TEXT = "#1F2937"
-MUTED = "#6B7280"
-ACCENT = "#2B48AE"
-ACCENT_DARK = "#1E3790"
+TEXT = "#3B2832"
+MUTED = "#8B6F7C"
+ACCENT = "#D94A84"
+ACCENT_DARK = "#B83669"
 GREEN = "#16A34A"
 RED = "#DC2626"
 ORANGE = "#D97706"
-BORDER = "#DDE4F0"
+BORDER = "#F0D2E0"
 
 SOURCE_LABELS = {
     "all": "聚合（QQ 音乐优先）",
@@ -88,7 +88,7 @@ def _icon_image():
                 return Image.open(candidate).convert("RGBA")
             except Exception:
                 continue
-    image = Image.new("RGBA", (64, 64), (43, 72, 174, 255))
+    image = Image.new("RGBA", (64, 64), (217, 74, 132, 255))
     return image
 
 
@@ -106,6 +106,7 @@ class KookBotSettingsApp:
         self._member_picker: tk.Toplevel | None = None
         self._member_list: list[dict] = []
         self._member_search_var: tk.StringVar | None = None
+        self._member_guild_var: tk.StringVar | None = None
         self._member_status_var: tk.StringVar | None = None
         self._member_tree: ttk.Treeview | None = None
 
@@ -154,6 +155,7 @@ class KookBotSettingsApp:
             value=str(env_int("KOOK_MUSIC_MAX_QUEUE", 30, 1, 100))
         )
         self.admin_ids_var = tk.StringVar(value=env_str("KOOK_ADMIN_IDS"))
+        self._admin_saved = self.admin_ids_var.get().strip()
         self.start_minimized_var = tk.BooleanVar(
             value=env_bool("GUI_START_MINIMIZED", True)
         )
@@ -199,6 +201,7 @@ class KookBotSettingsApp:
         self.font_ui = tkfont.Font(family="Microsoft YaHei UI", size=10)
         self.font_bold = tkfont.Font(family="Microsoft YaHei UI", size=10, weight="bold")
         self.font_small = tkfont.Font(family="Microsoft YaHei UI", size=9)
+        self.font_tab = tkfont.Font(family="Microsoft YaHei UI", size=11)
         self.font_big = tkfont.Font(family="Microsoft YaHei UI", size=16, weight="bold")
         self.font_status = tkfont.Font(family="Microsoft YaHei UI", size=18, weight="bold")
         self.font_log = tkfont.Font(family="Consolas", size=9)
@@ -271,15 +274,16 @@ class KookBotSettingsApp:
         style.configure("TNotebook", background=BG, borderwidth=0)
         style.configure(
             "TNotebook.Tab",
-            padding=(20, 9),
-            font=self.font_ui,
-            background="#E4EAF6",
-            foreground="#4B5563",
+            padding=(25, 11),
+            font=self.font_tab,
+            background="#FBE2EE",
+            foreground="#8A6275",
             borderwidth=0,
         )
         style.map(
             "TNotebook.Tab",
-            background=[("selected", CARD), ("active", "#EDF1FA")],
+            padding=[("selected", (27, 12))],
+            background=[("selected", CARD), ("active", "#F9EAF3")],
             foreground=[("selected", ACCENT), ("active", ACCENT_DARK)],
         )
         style.configure(
@@ -292,27 +296,27 @@ class KookBotSettingsApp:
         )
         style.map(
             "Accent.TButton",
-            background=[("active", ACCENT_DARK), ("disabled", "#9CA3AF")],
-            foreground=[("disabled", "#F3F4F6")],
+            background=[("active", ACCENT_DARK), ("disabled", "#D8A8BF")],
+            foreground=[("disabled", "#FFF3F8")],
         )
         style.configure(
             "Secondary.TButton",
             font=self.font_ui,
             foreground=TEXT,
-            background="#EEF2F9",
+            background="#FCEAF4",
             borderwidth=0,
             padding=(15, 9),
         )
-        style.map("Secondary.TButton", background=[("active", "#E2E8F4")])
+        style.map("Secondary.TButton", background=[("active", "#F8D9E9")])
         style.configure(
             "Small.TButton",
             font=self.font_small,
             foreground=TEXT,
-            background="#EEF2F9",
+            background="#FCEAF4",
             borderwidth=0,
             padding=(9, 5),
         )
-        style.map("Small.TButton", background=[("active", "#E2E8F4")])
+        style.map("Small.TButton", background=[("active", "#F8D9E9")])
         style.configure("TEntry", padding=7, fieldbackground="#FFFFFF")
         style.configure("TCombobox", padding=6)
         style.configure("TSpinbox", padding=5)
@@ -333,10 +337,15 @@ class KookBotSettingsApp:
             foreground=TEXT,
             borderwidth=0,
         )
+        style.map(
+            "Game.Treeview",
+            background=[("selected", ACCENT)],
+            foreground=[("selected", "#FFFFFF")],
+        )
         style.configure(
             "Game.Treeview.Heading",
             font=self.font_small,
-            background="#EEF2F9",
+            background="#FCE8F1",
             foreground=TEXT,
         )
         try:
@@ -345,7 +354,7 @@ class KookBotSettingsApp:
             size = 18
             off = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             ImageDraw.Draw(off).ellipse(
-                (4, 4, 13, 13), outline="#A9B4C8", width=1
+                (4, 4, 13, 13), outline="#D5A5BB", width=1
             )
             on = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             ImageDraw.Draw(on).ellipse((4, 4, 13, 13), fill=ACCENT)
@@ -450,7 +459,7 @@ class KookBotSettingsApp:
             text_frame,
             text="KOOK 状态 · 中文点歌 · 持久在线",
             bg=ACCENT,
-            fg="#D8E2FF",
+            fg="#FFE3EF",
             font=self.font_small,
         ).pack(anchor="w", pady=(3, 0))
 
@@ -458,7 +467,7 @@ class KookBotSettingsApp:
             self.header,
             text="● 启动中",
             bg=ACCENT,
-            fg="#D8E2FF",
+            fg="#FFE3EF",
             font=self.font_bold,
         )
         self.header_status.pack(side="right", padx=26)
@@ -1310,6 +1319,24 @@ class KookBotSettingsApp:
             font=self.font_small,
         ).pack(anchor="w", padx=16, pady=(0, 8))
 
+        server_row = tk.Frame(top, bg=BG)
+        server_row.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(
+            server_row, text="服务器", bg=BG, fg=TEXT, font=self.font_ui
+        ).pack(side="left")
+        self._member_guild_var = tk.StringVar(value="")
+        self._member_guild_combo = ttk.Combobox(
+            server_row,
+            textvariable=self._member_guild_var,
+            values=["全部服务器"],
+            state="readonly",
+            width=24,
+        )
+        self._member_guild_combo.pack(side="left", padx=(8, 0))
+        self._member_guild_combo.bind(
+            "<<ComboboxSelected>>", lambda _event: self._refresh_member_tree()
+        )
+
         search_row = tk.Frame(top, bg=BG)
         search_row.pack(fill="x", padx=16)
         tk.Label(
@@ -1441,12 +1468,26 @@ class KookBotSettingsApp:
                 self._member_status_var.set(f"读取失败：{error}")
             return
         self._member_list = members
+        guild_names: list[str] = []
+        for member in members:
+            name = str(member.get("guild") or "")
+            if name and name not in guild_names:
+                guild_names.append(name)
+        values = ["全部服务器"] + guild_names
+        if hasattr(self, "_member_guild_combo"):
+            self._member_guild_combo.config(values=values)
+        if self._member_guild_var is not None:
+            if self._member_guild_var.get() not in values:
+                self._member_guild_var.set(guild_names[0] if guild_names else "全部服务器")
         self._refresh_member_tree()
 
     def _refresh_member_tree(self) -> None:
         if self._member_tree is None or not self._member_tree.winfo_exists():
             return
         query = (self._member_search_var.get() if self._member_search_var else "").strip().casefold()
+        guild_filter = (
+            self._member_guild_var.get() if self._member_guild_var else ""
+        )
         admin_ids = {
             item.strip()
             for item in self.admin_ids_var.get().split(",")
@@ -1456,6 +1497,13 @@ class KookBotSettingsApp:
             self._member_tree.delete(item)
         shown = 0
         for index, member in enumerate(self._member_list):
+            guild_name = str(member.get("guild") or "")
+            if (
+                guild_filter
+                and guild_filter != "全部服务器"
+                and guild_name != guild_filter
+            ):
+                continue
             haystack = " ".join(
                 str(member.get(key) or "")
                 for key in ("nickname", "username", "identify_num", "id", "guild")
@@ -1540,6 +1588,7 @@ class KookBotSettingsApp:
         self._member_picker = None
         self._member_tree = None
         self._member_search_var = None
+        self._member_guild_var = None
         self._member_status_var = None
         if top is not None:
             try:
@@ -1773,8 +1822,8 @@ class KookBotSettingsApp:
         scrollbar = ttk.Scrollbar(frame, orient="vertical")
         self.log_text = tk.Text(
             frame,
-            bg="#0E1525",
-            fg="#D8E2FF",
+            bg="#2B1B24",
+            fg="#FFE6F0",
             insertbackground="#FFFFFF",
             relief="flat",
             borderwidth=0,
@@ -1998,11 +2047,14 @@ class KookBotSettingsApp:
         }
         if new_token:
             updates["KOOK_BOT_TOKEN"] = new_token
+        if self.admin_ids_var.get().strip() == self._admin_saved:
+            updates.pop("KOOK_ADMIN_IDS", None)
         try:
             update_env_file(updates)
         except OSError as exc:
             messagebox.showerror("KookBot", f"保存 .env 失败：{exc}", parent=self.root)
             return
+        self._admin_saved = self.admin_ids_var.get().strip()
 
         try:
             if self.autostart_var.get():
@@ -2101,13 +2153,13 @@ class KookBotSettingsApp:
         self.ov_bot.config(text=f"账号：{bot_name}（{bot_id}）")
         guilds = status.get("guilds") or []
         self.ov_guilds.config(text="服务器：" + ("、".join(guilds[:3]) if guilds else "无"))
-        admins = [str(item) for item in (status.get("owner_ids") or []) if item]
-        for item in env_str("KOOK_ADMIN_IDS").split(","):
-            item = item.strip()
-            if item and item not in admins:
-                admins.append(item)
+        admin_ids = [str(item) for item in (status.get("admin_ids") or []) if item]
+        if not admin_ids:
+            admin_ids = [str(item) for item in (status.get("owner_ids") or []) if item]
+        member_names = status.get("member_names") or {}
+        admin_labels = [str(member_names.get(item) or item) for item in admin_ids]
         self.ov_admin.config(
-            text="管理员：" + ("、".join(admins[:3]) if admins else "—")
+            text="管理员：" + ("、".join(admin_labels[:3]) if admin_labels else "—")
         )
         friend_requests = status.get("friend_requests") or []
         if friend_requests:

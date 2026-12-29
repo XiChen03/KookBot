@@ -203,6 +203,12 @@ def admin_card(*, is_admin: bool, admins: Sequence[str]) -> List[Dict[str, Any]]
             "`状态` 查看机器人、音乐和服务器状态\n"
             "`管理员列表` 查看当前管理员"
         ),
+        _section(
+            "**管理员管理**\n"
+            "`添加管理员 @用户` 添加额外管理员\n"
+            "`移除管理员 @用户` 移除额外管理员\n"
+            "服务器主（总管理员）无法被移除"
+        ),
         _context(f"管理员：{admin_text}"),
         _buttons(
             _button("清空队列", "admin:clear_queue", "secondary"),

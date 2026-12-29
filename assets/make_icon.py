@@ -14,7 +14,7 @@ def main() -> None:
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle(
-        (8, 8, size - 8, size - 8), radius=56, fill=(43, 72, 174, 255)
+        (8, 8, size - 8, size - 8), radius=56, fill=(217, 74, 132, 255)
     )
     draw.rounded_rectangle(
         (8, 8, size - 8, size - 8), radius=56, outline=(255, 255, 255, 55), width=6
@@ -27,7 +27,7 @@ def main() -> None:
         fill=(255, 255, 255, 255),
         anchor="mm",
     )
-    draw.ellipse((182, 38, 206, 62), fill=(255, 208, 70, 255))
+    draw.ellipse((182, 38, 206, 62), fill=(255, 227, 239, 255))
     image.save(
         assets / "kook.ico",
         sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (24, 24), (16, 16)],
