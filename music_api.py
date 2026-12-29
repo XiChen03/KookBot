@@ -109,12 +109,14 @@ class MusicAPI:
         *,
         qq_cookie: str = "",
         qq_uin: str = "",
+        netease_cookie: str = "",
         timeout: float = 15.0,
     ) -> None:
         self.qq_cookie = (qq_cookie or "").strip()
         self.qq_uin = re.sub(r"\D", "", (qq_uin or "").strip()) or _parse_qq_uin(
             self.qq_cookie
         )
+        self.netease_cookie = (netease_cookie or "").strip()
         self.timeout = timeout
         self._session: Optional[aiohttp.ClientSession] = None
 
@@ -143,9 +145,11 @@ class MusicAPI:
             headers["Cookie"] = self.qq_cookie
         return headers
 
-    @staticmethod
-    def _netease_headers() -> Dict[str, str]:
-        return {"Referer": "https://music.163.com/"}
+    def _netease_headers(self) -> Dict[str, str]:
+        headers = {"Referer": "https://music.163.com/"}
+        if self.netease_cookie:
+            headers["Cookie"] = self.netease_cookie
+        return headers
 
     async def _json(
         self,

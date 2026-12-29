@@ -37,6 +37,7 @@ from game_schedule import (
     schedule_entry_overlaps,
 )
 from kook_rest import GameInfo, KookREST, normalize_token
+from music_login import LOGIN_SPECS, MusicLoginError, login_with_edge
 from win_utils import (
     acquire_mutex,
     close_handle,
@@ -53,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.7.1"
+APP_VERSION = "2.8.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -109,6 +110,10 @@ class KookBotSettingsApp:
         self._member_guild_var: tk.StringVar | None = None
         self._member_status_var: tk.StringVar | None = None
         self._member_tree: ttk.Treeview | None = None
+        self._music_login_dialog: tk.Toplevel | None = None
+        self._music_login_stop: threading.Event | None = None
+        self._music_login_kind = ""
+        self._music_login_status_var: tk.StringVar | None = None
 
         self._init_fonts()
         self._init_vars()
@@ -144,6 +149,20 @@ class KookBotSettingsApp:
         current_source = env_str("KOOK_MUSIC_SOURCE", "all").lower()
         self.music_source_var = tk.StringVar(
             value=SOURCE_LABELS.get(current_source, SOURCE_LABELS["all"])
+        )
+        self.music_qq_status_var = tk.StringVar(
+            value=(
+                "QQ音乐：已登录"
+                if env_str("KOOK_MUSIC_QQ_COOKIE").strip()
+                else "QQ音乐：未登录"
+            )
+        )
+        self.music_netease_status_var = tk.StringVar(
+            value=(
+                "网易云：已登录"
+                if env_str("KOOK_MUSIC_NETEASE_COOKIE").strip()
+                else "网易云：未登录"
+            )
         )
         self.music_volume_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_VOLUME", 60, 0, 100))
@@ -1179,9 +1198,60 @@ class KookBotSettingsApp:
             style="Card.TCheckbutton",
         ).pack(anchor="w")
 
-        grid = tk.Frame(inner, bg=CARD)
-        grid.pack(fill="x", pady=(10, 0))
+        settings_row = tk.Frame(inner, bg=CARD)
+        settings_row.pack(fill="x", pady=(10, 0))
+        grid = tk.Frame(settings_row, bg=CARD)
+        grid.pack(side="left", anchor="n")
         grid.grid_columnconfigure(1, weight=1)
+        account = tk.Frame(settings_row, bg=CARD)
+        account.pack(side="left", fill="x", expand=True, padx=(36, 0))
+        tk.Label(
+            account, text="音乐账号", bg=CARD, fg=TEXT, font=self.font_h2
+        ).pack(anchor="w")
+        tk.Label(
+            account,
+            text="扫码登录后自动保存 Cookie，机器人重启后使用登录权益。",
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w", pady=(4, 8))
+        login_buttons = tk.Frame(account, bg=CARD)
+        login_buttons.pack(anchor="w")
+        ttk.Button(
+            login_buttons,
+            text="QQ音乐扫码登录",
+            style="Small.TButton",
+            command=lambda: self.open_music_login("qq"),
+        ).pack(side="left")
+        ttk.Button(
+            login_buttons,
+            text="网易云扫码登录",
+            style="Small.TButton",
+            command=lambda: self.open_music_login("netease"),
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            account,
+            textvariable=self.music_qq_status_var,
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w", pady=(8, 0))
+        tk.Label(
+            account,
+            textvariable=self.music_netease_status_var,
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w")
+        tk.Label(
+            account,
+            text="点击后打开 Edge 官方登录页：在浏览器点击登录，用手机 App 扫码；成功后自动保存并重启机器人。",
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=420,
+            justify="left",
+        ).pack(anchor="w", pady=(8, 0))
 
         def add_row(row: int, label: str, widget: tk.Widget) -> None:
             tk.Label(grid, text=label, bg=CARD, fg=TEXT, font=self.font_ui, anchor="w").grid(
@@ -1590,6 +1660,157 @@ class KookBotSettingsApp:
         self._member_search_var = None
         self._member_guild_var = None
         self._member_status_var = None
+        if top is not None:
+            try:
+                top.grab_release()
+            except tk.TclError:
+                pass
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+
+    def open_music_login(self, kind: str) -> None:
+        if kind not in LOGIN_SPECS:
+            return
+        if self._music_login_dialog is not None and self._music_login_dialog.winfo_exists():
+            self._music_login_dialog.lift()
+            return
+        spec = LOGIN_SPECS[kind]
+        top = tk.Toplevel(self.root)
+        top.title(f"{spec['label']}扫码登录")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.minsize(500, 190)
+        width, height = 540, 220
+        x = self.root.winfo_rootx() + max(
+            0, (self.root.winfo_width() - width) // 2
+        )
+        y = self.root.winfo_rooty() + max(
+            0, (self.root.winfo_height() - height) // 2
+        )
+        top.geometry(f"{width}x{height}+{x}+{y}")
+        top.protocol("WM_DELETE_WINDOW", self._close_music_login)
+        self._music_login_dialog = top
+        self._music_login_kind = kind
+        self._music_login_stop = threading.Event()
+        self._music_login_status_var = tk.StringVar(
+            value=f"正在打开 {spec['label']} 登录页…"
+        )
+        tk.Label(
+            top,
+            text=f"{spec['label']}扫码登录",
+            bg=BG,
+            fg=TEXT,
+            font=self.font_h2,
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(
+            top,
+            text="已打开 Edge 官方登录页。在浏览器里点击登录，用手机 App 扫码；成功后会自动保存 Cookie 并重启机器人。",
+            bg=BG,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", padx=18)
+        tk.Label(
+            top,
+            textvariable=self._music_login_status_var,
+            bg=BG,
+            fg=ACCENT,
+            font=self.font_ui,
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", padx=18, pady=(14, 0))
+        ttk.Button(
+            top,
+            text="取消登录",
+            style="Secondary.TButton",
+            command=self._close_music_login,
+        ).pack(side="right", padx=18, pady=(14, 0))
+        stop = self._music_login_stop
+        top.grab_set()
+        threading.Thread(
+            target=self._music_login_worker,
+            args=(kind, stop),
+            daemon=True,
+            name="music-login",
+        ).start()
+
+    def _post_music_login_status(self, text: str) -> None:
+        try:
+            self.root.after(0, self._set_music_login_status, text)
+        except tk.TclError:
+            pass
+
+    def _set_music_login_status(self, text: str) -> None:
+        if (
+            self._music_login_dialog is not None
+            and self._music_login_dialog.winfo_exists()
+            and self._music_login_status_var is not None
+        ):
+            self._music_login_status_var.set(text)
+
+    def _music_login_worker(self, kind: str, stop: threading.Event) -> None:
+        try:
+            result = asyncio.run(
+                login_with_edge(
+                    kind,
+                    stop_event=stop,
+                    status=self._post_music_login_status,
+                )
+            )
+        except MusicLoginError as exc:
+            self.root.after(0, self._music_login_failed, str(exc))
+        except Exception as exc:
+            logger.exception("music login failed")
+            self.root.after(0, self._music_login_failed, str(exc))
+        else:
+            self.root.after(0, self._music_login_success, kind, result)
+
+    def _music_login_success(self, kind: str, result: object) -> None:
+        updates = {}
+        if kind == "qq":
+            updates["KOOK_MUSIC_QQ_COOKIE"] = result.cookie
+            if getattr(result, "uin", ""):
+                updates["KOOK_MUSIC_QQ_UIN"] = result.uin
+        else:
+            updates["KOOK_MUSIC_NETEASE_COOKIE"] = result.cookie
+        try:
+            update_env_file(updates)
+        except OSError as exc:
+            self._music_login_failed(f"保存 Cookie 失败：{exc}")
+            return
+        if kind == "qq" and self.music_qq_status_var is not None:
+            self.music_qq_status_var.set("QQ音乐：已登录")
+        elif kind == "netease" and self.music_netease_status_var is not None:
+            self.music_netease_status_var.set("网易云：已登录")
+        self._close_music_login()
+        label = LOGIN_SPECS[kind]["label"]
+        messagebox.showinfo(
+            "KookBot",
+            f"{label} 登录成功，Cookie 已保存；正在重启机器人。",
+            parent=self.root,
+        )
+        self.set_footer(f"{label} 登录成功，正在重启机器人…")
+        self.supervisor.request_restart()
+
+    def _music_login_failed(self, message: str) -> None:
+        if (
+            self._music_login_dialog is not None
+            and self._music_login_dialog.winfo_exists()
+            and self._music_login_status_var is not None
+        ):
+            self._music_login_status_var.set(f"登录失败：{message}")
+
+    def _close_music_login(self) -> None:
+        stop = self._music_login_stop
+        if stop is not None:
+            stop.set()
+        top = self._music_login_dialog
+        self._music_login_dialog = None
+        self._music_login_stop = None
+        self._music_login_status_var = None
         if top is not None:
             try:
                 top.grab_release()

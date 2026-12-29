@@ -384,6 +384,7 @@ async def _run_session(
     api = MusicAPI(
         qq_cookie=env_str("KOOK_MUSIC_QQ_COOKIE"),
         qq_uin=env_str("KOOK_MUSIC_QQ_UIN"),
+        netease_cookie=env_str("KOOK_MUSIC_NETEASE_COOKIE"),
     )
     manager: Optional[MusicManager] = None
     bot = None
