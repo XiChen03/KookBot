@@ -95,6 +95,31 @@ class FriendRequest:
         )
 
 
+@dataclass(frozen=True)
+class GuildMember:
+    """``GET /api/v3/guild/user-list`` 返回的服务器成员。"""
+
+    id: str
+    username: str
+    nickname: str
+    identify_num: str = ""
+    bot: bool = False
+
+    @property
+    def display_name(self) -> str:
+        return self.nickname or self.username or self.id
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "GuildMember":
+        return cls(
+            id=str(data.get("id") or ""),
+            username=str(data.get("username") or ""),
+            nickname=str(data.get("nickname") or ""),
+            identify_num=str(data.get("identify_num") or ""),
+            bot=bool(data.get("bot", False)),
+        )
+
+
 def normalize_token(raw: str) -> str:
     """容忍用户从后台复制时带上 ``Bot `` 前缀或引号。"""
 
@@ -364,6 +389,35 @@ class KookREST:
             if request.user_id:
                 result.append(request)
         return result
+
+    async def fetch_guild_members(self, guild_id: str) -> List[GuildMember]:
+        members: List[GuildMember] = []
+        seen: set[str] = set()
+        page = 1
+        while page <= MAX_PAGES:
+            data = await self._request(
+                "GET",
+                "guild/user-list",
+                params={
+                    "guild_id": str(guild_id),
+                    "page": page,
+                    "page_size": PAGE_SIZE,
+                },
+            )
+            items = data.get("items") or []
+            for item in items:
+                try:
+                    member = GuildMember.from_dict(item)
+                except (TypeError, ValueError):
+                    continue
+                if member.id and member.id not in seen:
+                    seen.add(member.id)
+                    members.append(member)
+            meta = data.get("meta") or {}
+            if page >= int(meta.get("page_total") or 1):
+                break
+            page += 1
+        return members
 
     async def handle_friend_request(self, request_id: int, accept: bool) -> None:
         await self._request(

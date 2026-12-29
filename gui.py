@@ -53,7 +53,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.6.0"
 
 BG = "#F3F6FB"
 CARD = "#FFFFFF"
@@ -103,6 +103,11 @@ class KookBotSettingsApp:
         self._tray_thread = None
         self._last_status: dict | None = None
         self._minimized_start = minimized
+        self._member_picker: tk.Toplevel | None = None
+        self._member_list: list[dict] = []
+        self._member_search_var: tk.StringVar | None = None
+        self._member_status_var: tk.StringVar | None = None
+        self._member_tree: ttk.Treeview | None = None
 
         self._init_fonts()
         self._init_vars()
@@ -518,6 +523,26 @@ class KookBotSettingsApp:
         self.ov_bot.pack(anchor="w", pady=2)
         self.ov_guilds = tk.Label(inner, text="服务器：—", bg=CARD, fg=TEXT, font=self.font_ui)
         self.ov_guilds.pack(anchor="w", pady=2)
+        self.ov_admin = tk.Label(
+            inner,
+            text="管理员：—",
+            bg=CARD,
+            fg=TEXT,
+            font=self.font_ui,
+            wraplength=380,
+            justify="left",
+        )
+        self.ov_admin.pack(anchor="w", pady=2)
+        self.ov_friend_requests = tk.Label(
+            inner,
+            text="好友申请：—",
+            bg=CARD,
+            fg=TEXT,
+            font=self.font_ui,
+            wraplength=380,
+            justify="left",
+        )
+        self.ov_friend_requests.pack(anchor="w", pady=2)
 
         # Game card
         card = self._card(top)
@@ -1243,6 +1268,289 @@ class KookBotSettingsApp:
         self.supervisor.request_restart()
         self.set_footer("Token 已清空，正在重启机器人…")
 
+    def open_member_picker(self) -> None:
+        if self._member_picker is not None and self._member_picker.winfo_exists():
+            self._member_picker.lift()
+            return
+        token = env_str("KOOK_BOT_TOKEN", "").strip()
+        if not token:
+            messagebox.showinfo(
+                "KookBot", "请先在系统页填写并保存 Bot Token。", parent=self.root
+            )
+            return
+        top = tk.Toplevel(self.root)
+        top.title("选择管理员")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.minsize(660, 420)
+        width, height = 760, 480
+        x = self.root.winfo_rootx() + max(
+            0, (self.root.winfo_width() - width) // 2
+        )
+        y = self.root.winfo_rooty() + max(
+            0, (self.root.winfo_height() - height) // 2
+        )
+        top.geometry(f"{width}x{height}+{x}+{y}")
+        top.protocol("WM_DELETE_WINDOW", self._close_member_picker)
+        self._member_picker = top
+        self._member_list = []
+
+        tk.Label(
+            top,
+            text="选择管理员",
+            bg=BG,
+            fg=TEXT,
+            font=self.font_h2,
+        ).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(
+            top,
+            text="只列出机器人所在服务器里的非机器人成员；对方没加入服务器时不会出现。",
+            bg=BG,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w", padx=16, pady=(0, 8))
+
+        search_row = tk.Frame(top, bg=BG)
+        search_row.pack(fill="x", padx=16)
+        tk.Label(
+            search_row, text="搜索", bg=BG, fg=TEXT, font=self.font_ui
+        ).pack(side="left")
+        self._member_search_var = tk.StringVar()
+        self._member_search_var.trace_add(
+            "write", lambda *_args: self._refresh_member_tree()
+        )
+        ttk.Entry(
+            search_row, textvariable=self._member_search_var
+        ).pack(side="left", fill="x", expand=True, padx=(8, 8))
+        ttk.Button(
+            search_row,
+            text="刷新",
+            style="Small.TButton",
+            command=lambda: self._start_member_fetch(token),
+        ).pack(side="left")
+
+        self._member_status_var = tk.StringVar(value="正在读取服务器成员…")
+        tk.Label(
+            top,
+            textvariable=self._member_status_var,
+            bg=BG,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w", padx=16, pady=(8, 4))
+
+        tree_frame = tk.Frame(top, bg=BG)
+        tree_frame.pack(fill="both", expand=True, padx=16, pady=4)
+        self._member_tree = ttk.Treeview(
+            tree_frame,
+            columns=("nickname", "account", "user_id", "guild", "note"),
+            show="headings",
+            height=13,
+            selectmode="extended",
+            style="Game.Treeview",
+        )
+        for column, title, width in (
+            ("nickname", "昵称", 140),
+            ("account", "用户名#编号", 150),
+            ("user_id", "用户 ID", 110),
+            ("guild", "服务器", 150),
+            ("note", "备注", 170),
+        ):
+            self._member_tree.heading(column, text=title)
+            self._member_tree.column(column, width=width, anchor="w", stretch=True)
+        self._member_tree.pack(side="left", fill="both", expand=True)
+        member_scroll = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self._member_tree.yview
+        )
+        member_scroll.pack(side="right", fill="y")
+        self._member_tree.configure(yscrollcommand=member_scroll.set)
+        self._member_tree.bind("<Double-1>", self._on_member_double_click)
+
+        button_row = tk.Frame(top, bg=BG)
+        button_row.pack(fill="x", padx=16, pady=(8, 14))
+        ttk.Button(
+            button_row,
+            text="取消",
+            style="Secondary.TButton",
+            command=self._close_member_picker,
+        ).pack(side="right")
+        ttk.Button(
+            button_row,
+            text="添加选中",
+            style="Accent.TButton",
+            command=self._add_selected_members,
+        ).pack(side="right", padx=(0, 8))
+
+        top.grab_set()
+        self._start_member_fetch(token)
+
+    def _start_member_fetch(self, token: str) -> None:
+        if self._member_status_var is not None:
+            self._member_status_var.set("正在读取服务器成员…")
+        threading.Thread(
+            target=self._fetch_member_worker,
+            args=(token,),
+            daemon=True,
+            name="member-list",
+        ).start()
+
+    def _fetch_member_worker(self, token: str) -> None:
+        members: list[dict] = []
+        error = ""
+        try:
+            async def fetch():
+                async with KookREST(token) as rest:
+                    guilds = await rest.fetch_guilds()
+                    result: list[dict] = []
+                    seen: set[str] = set()
+                    for guild in guilds:
+                        guild_id = str(guild.get("id") or "")
+                        guild_name = str(guild.get("name") or guild_id)
+                        owner = str(
+                            guild.get("master_id") or guild.get("user_id") or ""
+                        )
+                        for member in await rest.fetch_guild_members(guild_id):
+                            if member.bot or member.id in seen:
+                                continue
+                            seen.add(member.id)
+                            result.append(
+                                {
+                                    "id": member.id,
+                                    "nickname": member.display_name,
+                                    "username": member.username,
+                                    "identify_num": member.identify_num,
+                                    "guild": guild_name,
+                                    "owner": member.id == owner,
+                                }
+                            )
+                    return result
+
+            members = asyncio.run(fetch())
+        except Exception as exc:
+            logger.exception("fetch guild members failed")
+            error = str(exc) or exc.__class__.__name__
+        try:
+            self.root.after(0, self._apply_member_list, members, error)
+        except tk.TclError:
+            pass
+
+    def _apply_member_list(self, members: list[dict], error: str) -> None:
+        if self._member_picker is None or not self._member_picker.winfo_exists():
+            return
+        if error:
+            if self._member_status_var is not None:
+                self._member_status_var.set(f"读取失败：{error}")
+            return
+        self._member_list = members
+        self._refresh_member_tree()
+
+    def _refresh_member_tree(self) -> None:
+        if self._member_tree is None or not self._member_tree.winfo_exists():
+            return
+        query = (self._member_search_var.get() if self._member_search_var else "").strip().casefold()
+        admin_ids = {
+            item.strip()
+            for item in self.admin_ids_var.get().split(",")
+            if item.strip()
+        }
+        for item in self._member_tree.get_children():
+            self._member_tree.delete(item)
+        shown = 0
+        for index, member in enumerate(self._member_list):
+            haystack = " ".join(
+                str(member.get(key) or "")
+                for key in ("nickname", "username", "identify_num", "id", "guild")
+            ).casefold()
+            if query and query not in haystack:
+                continue
+            note = ""
+            if member.get("owner"):
+                note = "服务器主（已自动管理员）"
+            elif str(member.get("id")) in admin_ids:
+                note = "已在额外管理员"
+            account = str(member.get("username") or "")
+            if member.get("identify_num"):
+                account += f"#{member.get('identify_num')}"
+            self._member_tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                values=(
+                    member.get("nickname") or "未命名",
+                    account,
+                    member.get("id") or "",
+                    member.get("guild") or "",
+                    note,
+                ),
+            )
+            shown += 1
+        if self._member_status_var is not None:
+            if not self._member_list:
+                self._member_status_var.set(
+                    "当前没有可选成员；服务器只有机器人，或对方还没加入服务器。"
+                )
+            elif query and shown == 0:
+                self._member_status_var.set("没有匹配的成员。")
+            else:
+                self._member_status_var.set(
+                    f"共 {len(self._member_list)} 位成员，当前显示 {shown} 位；双击或选中后点「添加选中」。"
+                )
+
+    def _add_selected_members(self) -> None:
+        if self._member_tree is None:
+            return
+        selection = self._member_tree.selection()
+        if not selection:
+            messagebox.showinfo("KookBot", "请先选择一个成员。", parent=self.root)
+            return
+        current = [
+            item.strip()
+            for item in self.admin_ids_var.get().split(",")
+            if item.strip()
+        ]
+        added: list[str] = []
+        for iid in selection:
+            try:
+                member = self._member_list[int(iid)]
+            except (ValueError, IndexError):
+                continue
+            user_id = str(member.get("id") or "")
+            if user_id and user_id not in current:
+                current.append(user_id)
+                added.append(user_id)
+        if not added:
+            messagebox.showinfo(
+                "KookBot", "选中的用户已经在额外管理员列表里。", parent=self.root
+            )
+            return
+        self.admin_ids_var.set(", ".join(current))
+        self.set_footer("已填入管理员 ID，请点「保存并应用」生效。")
+        self._close_member_picker()
+
+    def _on_member_double_click(self, event: tk.Event) -> None:
+        if self._member_tree is None:
+            return
+        iid = self._member_tree.identify_row(event.y)
+        if not iid:
+            return
+        self._member_tree.selection_set(iid)
+        self._add_selected_members()
+
+    def _close_member_picker(self) -> None:
+        top = self._member_picker
+        self._member_picker = None
+        self._member_tree = None
+        self._member_search_var = None
+        self._member_status_var = None
+        if top is not None:
+            try:
+                top.grab_release()
+            except tk.TclError:
+                pass
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+
     def _build_system(self) -> None:
         container = tk.Frame(self.system_tab, bg=BG)
         container.pack(fill="both", expand=True, padx=4, pady=4)
@@ -1286,8 +1594,14 @@ class KookBotSettingsApp:
         tk.Frame(inner, height=1, bg=BORDER).pack(fill="x", pady=12)
         row = tk.Frame(inner, bg=CARD)
         row.pack(fill="x")
-        tk.Label(row, text="额外管理员", bg=CARD, fg=TEXT, font=self.font_ui, width=12, anchor="w").pack(side="left")
-        ttk.Entry(row, textvariable=self.admin_ids_var, width=36).pack(side="left", fill="x", expand=True)
+        tk.Label(row, text="额外管理员", bg=CARD, fg=TEXT, font=self.font_ui, width=10, anchor="w").pack(side="left")
+        ttk.Entry(row, textvariable=self.admin_ids_var, width=24).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            row,
+            text="选择成员",
+            style="Small.TButton",
+            command=self.open_member_picker,
+        ).pack(side="left", padx=(6, 0))
         tk.Label(
             inner,
             text="填 KOOK 用户 ID（逗号分隔）；服务器主自动拥有管理员权限。",
@@ -1745,6 +2059,8 @@ class KookBotSettingsApp:
             self.ov_state.config(text="后台进程未运行", fg=RED)
             self.ov_bot.config(text="账号：—")
             self.ov_guilds.config(text="服务器：—")
+            self.ov_admin.config(text="管理员：—")
+            self.ov_friend_requests.config(text="好友申请：—")
             self.ov_game_enabled.config(text="状态刷新：—")
             self.ov_game.config(text="—")
             self.ov_game_id.config(text="游戏 ID：—")
@@ -1785,6 +2101,26 @@ class KookBotSettingsApp:
         self.ov_bot.config(text=f"账号：{bot_name}（{bot_id}）")
         guilds = status.get("guilds") or []
         self.ov_guilds.config(text="服务器：" + ("、".join(guilds[:3]) if guilds else "无"))
+        admins = [str(item) for item in (status.get("owner_ids") or []) if item]
+        for item in env_str("KOOK_ADMIN_IDS").split(","):
+            item = item.strip()
+            if item and item not in admins:
+                admins.append(item)
+        self.ov_admin.config(
+            text="管理员：" + ("、".join(admins[:3]) if admins else "—")
+        )
+        friend_requests = status.get("friend_requests") or []
+        if friend_requests:
+            labels = [
+                f"{item.get('nickname') or item.get('user_id') or '未知'}（{item.get('user_id') or '?'}）"
+                for item in friend_requests[:2]
+            ]
+            friend_text = "、".join(labels)
+            if len(friend_requests) > 2:
+                friend_text += f" 等{len(friend_requests)}个"
+            self.ov_friend_requests.config(text="好友申请：" + friend_text)
+        else:
+            self.ov_friend_requests.config(text="好友申请：无")
         self.ov_game.config(text=str(status.get("game_name") or "未显示游戏"))
         self.ov_game_id.config(
             text=(

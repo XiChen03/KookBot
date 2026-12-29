@@ -3,7 +3,14 @@ import unittest
 
 from aiohttp import web
 
-from kook_rest import FriendRequest, GameInfo, KookAPIError, KookREST, normalize_token
+from kook_rest import (
+    FriendRequest,
+    GameInfo,
+    GuildMember,
+    KookAPIError,
+    KookREST,
+    normalize_token,
+)
 
 
 class FakeKookServer:
@@ -32,6 +39,22 @@ class FakeKookServer:
         ]
         self.handled_friend_requests = []
         self.direct_messages = []
+        self.guild_members = [
+            {
+                "id": "123",
+                "username": "xiaoming",
+                "nickname": "小明",
+                "identify_num": "0001",
+                "bot": False,
+            },
+            {
+                "id": "999",
+                "username": "bot",
+                "nickname": "机器人",
+                "identify_num": "0002",
+                "bot": True,
+            },
+        ]
         self.force_auth_failure = False
 
     async def _auth_error(self, request):
@@ -182,6 +205,26 @@ class FakeKookServer:
             }
         )
 
+    async def guild_users(self, request):
+        error = await self._auth_error(request)
+        if error is not None:
+            return error
+        return web.json_response(
+            {
+                "code": 0,
+                "message": "操作成功",
+                "data": {
+                    "items": self.guild_members,
+                    "meta": {
+                        "page": 1,
+                        "page_total": 1,
+                        "page_size": 50,
+                        "total": len(self.guild_members),
+                    },
+                },
+            }
+        )
+
 
 class KookRESTTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -197,6 +240,9 @@ class KookRESTTests(unittest.IsolatedAsyncioTestCase):
             "/api/v3/game/delete-activity", self.fake.game_delete_activity
         )
         app.router.add_get("/api/v3/friend", self.fake.friend_list)
+        app.router.add_get(
+            "/api/v3/guild/user-list", self.fake.guild_users
+        )
         app.router.add_post(
             "/api/v3/friend/handle-request", self.fake.friend_handle
         )
@@ -322,6 +368,16 @@ class KookRESTTests(unittest.IsolatedAsyncioTestCase):
                     "content": "欢迎 {nickname}",
                     "type": 9,
                 }
+            ],
+        )
+
+    async def test_fetch_guild_members(self) -> None:
+        members = await self.rest.fetch_guild_members("guild-1")
+        self.assertEqual(
+            members,
+            [
+                GuildMember("123", "xiaoming", "小明", "0001", False),
+                GuildMember("999", "bot", "机器人", "0002", True),
             ],
         )
 

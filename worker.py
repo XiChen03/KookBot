@@ -54,6 +54,9 @@ class WorkerState:
             "friend_auto_accept": env_bool("KOOK_AUTO_ACCEPT_FRIENDS", False),
             "last_friend_action": "",
             "friend_last_error": "",
+            "friend_requests": [],
+            "friend_requests_updated": 0.0,
+            "owner_ids": [],
             "guilds": [],
             "last_error": "",
         }
@@ -254,10 +257,12 @@ async def _accept_pending_friends(
     rest: KookREST,
     seen: set[int],
     state: Optional[WorkerState] = None,
+    requests: Optional[List[Any]] = None,
 ) -> int:
     """处理一批待处理好友申请；返回本次同意数量。"""
 
-    requests = await rest.fetch_friend_requests()
+    if requests is None:
+        requests = await rest.fetch_friend_requests()
     template = env_str("KOOK_FRIEND_WELCOME_MESSAGE")
     accepted = 0
     for request in requests:
@@ -329,15 +334,31 @@ async def _friend_loop(
 ) -> None:
     seen: set[int] = set()
     while not stop_event.is_set():
-        if not env_bool("KOOK_AUTO_ACCEPT_FRIENDS", False):
-            await asyncio.sleep(5)
-            continue
+        enabled = env_bool("KOOK_AUTO_ACCEPT_FRIENDS", False)
         try:
-            await _accept_pending_friends(rest, seen, state)
+            requests = await rest.fetch_friend_requests()
+            pending = [
+                {
+                    "id": request.id,
+                    "user_id": request.user_id,
+                    "nickname": request.nickname,
+                }
+                for request in requests
+                if not request.own
+            ]
+            state.update(
+                friend_requests=pending,
+                friend_requests_updated=time.time(),
+                friend_last_error="",
+            )
+            if enabled:
+                await _accept_pending_friends(
+                    rest, seen, state, requests=requests
+                )
         except Exception as exc:
             state.update(friend_last_error=str(exc))
             logger.warning("拉取好友申请失败：%s", exc)
-        await asyncio.sleep(15)
+        await asyncio.sleep(15 if enabled else 30)
 
 
 async def _run_session(
@@ -419,6 +440,7 @@ async def _run_session(
             default_game_name=game_name,
             game_source="启动中",
             guilds=guild_names,
+            owner_ids=owner_ids,
             last_error="",
         )
         logger.info(
