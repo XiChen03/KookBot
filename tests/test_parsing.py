@@ -1,0 +1,38 @@
+import unittest
+
+from bot_features import parse_music_request, strip_kook_markup
+
+
+class ParsingTests(unittest.TestCase):
+    def test_strip_kook_mention(self):
+        self.assertEqual(strip_kook_markup("(met)123(met) 帮助"), "帮助")
+        self.assertEqual(strip_kook_markup("(met)1(met)（met）帮助"), "（met）帮助")
+
+    def test_default_music_request(self):
+        self.assertEqual(parse_music_request("点歌 晴天", "点歌"), (None, "晴天"))
+        self.assertEqual(parse_music_request("点歌：晴天", "点歌"), (None, "晴天"))
+
+    def test_source_prefix_variants(self):
+        cases = {
+            "QQ点歌 晴天": ("qq", "晴天"),
+            "QQ 点歌 晴天": ("qq", "晴天"),
+            "qq音乐点歌 晴天": ("qq", "晴天"),
+            "网易点歌 晴天": ("netease", "晴天"),
+            "网易云点歌 晴天": ("netease", "晴天"),
+            "点歌 QQ 晴天": ("qq", "晴天"),
+            "点歌 网易云 晴天": ("netease", "晴天"),
+            "QQ搜歌 晴天": ("qq", "晴天"),
+            "网易 搜歌 晴天": ("netease", "晴天"),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                action = "搜歌" if "搜歌" in text else "点歌"
+                self.assertEqual(parse_music_request(text, action), expected)
+
+    def test_unrelated_text_is_not_a_music_request(self):
+        self.assertEqual(parse_music_request("帮助", "点歌"), (None, ""))
+        self.assertEqual(parse_music_request("这不是命令", "搜歌"), (None, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

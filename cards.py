@@ -1,0 +1,262 @@
+"""KOOK card builders used by the bot menus."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence
+
+from app_config import env_str
+from music_api import Track
+
+
+def _card(theme: str, modules: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return {"type": "card", "theme": theme, "modules": modules}
+
+
+def _header(text: str) -> Dict[str, Any]:
+    return {"type": "header", "text": {"type": "plain-text", "content": text[:100]}}
+
+
+def _section(text: str, accessory: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    module: Dict[str, Any] = {
+        "type": "section",
+        "text": {"type": "kmarkdown", "content": text[:5000]},
+    }
+    if accessory is not None:
+        module["accessory"] = accessory
+    return module
+
+
+def _context(*elements: Any) -> Dict[str, Any]:
+    normalized: List[Any] = []
+    for element in elements:
+        if isinstance(element, str):
+            normalized.append({"type": "plain-text", "content": element[:2000]})
+        else:
+            normalized.append(element)
+    return {"type": "context", "elements": normalized[:10]}
+
+
+def _divider() -> Dict[str, Any]:
+    return {"type": "divider"}
+
+
+def _button(text: str, value: str, theme: str = "primary") -> Dict[str, Any]:
+    return {
+        "type": "button",
+        "theme": theme,
+        "value": value[:255],
+        "click": "return-val",
+        "text": {"type": "plain-text", "content": text[:30]},
+    }
+
+
+def _buttons(*buttons: Dict[str, Any]) -> Dict[str, Any]:
+    return {"type": "action-group", "elements": list(buttons[:4])}
+
+
+def help_card() -> List[Dict[str, Any]]:
+    menu_title = env_str("KOOK_MENU_TITLE", "KookBot") or "KookBot"
+    modules = [
+        _header(f"🎵 {menu_title} 中文菜单"),
+        _section(
+            "**点歌**\n"
+            "`点歌 晴天` 自动搜索并播放\n"
+            "`QQ点歌 晴天` 只搜 QQ 音乐\n"
+            "`网易点歌 晴天` 只搜网易云\n"
+            "`搜歌 晴天` 打开候选菜单，自己选版本"
+        ),
+        _divider(),
+        _section(
+            "**播放控制**\n"
+            "`队列`  `切歌`  `暂停`  `继续`  `停止`\n"
+            "`音量 80`  `循环`  `加入语音`  `离开语音`"
+        ),
+        _divider(),
+        _section(
+            "**状态与管理**\n"
+            "`状态`  `管理`\n"
+            "管理菜单只对服务器主/管理员开放。"
+        ),
+        _context("先进入一个语音频道，点歌时机器人会自动加入。"),
+        _buttons(
+            _button("当前队列", "menu:queue"),
+            _button("点歌帮助", "menu:help"),
+            _button("管理菜单", "menu:admin", "secondary"),
+            _button("机器人状态", "menu:status", "secondary"),
+        ),
+    ]
+    return [_card("primary", modules)]
+
+
+def queue_card(
+    current: Optional[Track],
+    queue: Sequence[Track],
+    *,
+    paused: bool,
+    loop_mode: str,
+    voice_channel: str = "",
+) -> List[Dict[str, Any]]:
+    modules: List[Dict[str, Any]] = [_header("🎧 播放队列")]
+    if current is None:
+        modules.append(_context("当前没有播放中的歌曲。"))
+    else:
+        state = "已暂停" if paused else "正在播放"
+        channel = f" · 语音频道：{voice_channel}" if voice_channel else ""
+        modules.append(
+            _section(
+                f"**{state}**\n"
+                f"{current.title} - {current.artist or '未知歌手'}\n"
+                f"{current.source_label} · 点歌人：{current.requester_name or '未知'}"
+                f"{channel}"
+            )
+        )
+
+    loop_label = {"off": "关闭", "one": "单曲循环", "all": "列表循环"}.get(loop_mode, "关闭")
+    modules.append(_context(f"循环：{loop_label} · 待播：{len(queue)} 首"))
+    modules.append(_divider())
+
+    upcoming = list(queue)[:8]
+    if upcoming:
+        lines = [
+            f"**{index}.** {track.title} - {track.artist or '未知歌手'} "
+            f"（{track.source_label}）"
+            for index, track in enumerate(upcoming, 1)
+        ]
+        modules.append(_section("\n".join(lines)))
+        if len(queue) > len(upcoming):
+            modules.append(_context(f"还有 {len(queue) - len(upcoming)} 首未显示。"))
+    else:
+        modules.append(_context("队列里没有待播歌曲。"))
+
+    pause_button = (
+        _button("继续", "music:resume", "success")
+        if paused
+        else _button("暂停", "music:pause", "secondary")
+    )
+    modules.append(
+        _buttons(
+            _button("切歌", "music:skip"),
+            pause_button,
+            _button("停止", "music:stop", "danger"),
+            _button("刷新队列", "menu:queue", "secondary"),
+        )
+    )
+    return [_card("info", modules)]
+
+
+def search_card(
+    query: str,
+    tracks: Sequence[Track],
+    session_id: str,
+    source_label: str,
+) -> List[Dict[str, Any]]:
+    modules: List[Dict[str, Any]] = [
+        _header(f"🔍 搜索：{query[:40]}"),
+        _context(f"来源：{source_label}　点击右侧「点歌」选择版本"),
+    ]
+    for index, track in enumerate(tracks[:6]):
+        vip = " · 可能需会员" if track.vip else ""
+        text = (
+            f"**{index + 1}. {track.title}**\n"
+            f"{track.artist or '未知歌手'} · {track.source_label}{vip}"
+        )
+        modules.append(
+            _section(
+                text,
+                accessory=_button("点歌", f"music:pick:{session_id}:{index}"),
+            )
+        )
+    if not tracks:
+        modules.append(_context("没有搜到结果。"))
+    modules.append(
+        _buttons(
+            _button("当前队列", "menu:queue"),
+            _button("点歌帮助", "menu:help"),
+            _button("管理员菜单", "menu:admin", "secondary"),
+            _button("机器人状态", "menu:status", "secondary"),
+        )
+    )
+    return [_card("primary", modules)]
+
+
+def admin_card(*, is_admin: bool, admins: Sequence[str]) -> List[Dict[str, Any]]:
+    if not is_admin:
+        return [
+            _card(
+                "warning",
+                [
+                    _header("🛠 管理菜单"),
+                    _section("只有服务器主或管理员可以使用管理菜单。"),
+                ],
+            )
+        ]
+    admin_text = "、".join(admins[:10]) if admins else "服务器主自动拥有权限"
+    modules = [
+        _header("🛠 管理菜单"),
+        _section(
+            "**点歌管理**\n"
+            "`清空队列` 清空待播歌曲\n"
+            "`停止点歌` 停止播放并离开语音"
+        ),
+        _section(
+            "**信息**\n"
+            "`状态` 查看机器人、音乐和服务器状态\n"
+            "`管理员列表` 查看当前管理员"
+        ),
+        _context(f"管理员：{admin_text}"),
+        _buttons(
+            _button("清空队列", "admin:clear_queue", "secondary"),
+            _button("停止点歌", "music:stop", "danger"),
+            _button("机器人状态", "menu:status", "secondary"),
+        ),
+    ]
+    return [_card("warning", modules)]
+
+
+def status_card(
+    *,
+    bot_name: str,
+    bot_id: str,
+    online: Optional[bool],
+    music_enabled: bool,
+    current: Optional[Track],
+    paused: bool,
+    queue_len: int,
+    guilds: Sequence[str],
+    loop_mode: str,
+) -> List[Dict[str, Any]]:
+    online_label = "在线" if online is True else ("离线" if online is False else "未知")
+    modules = [
+        _header("🤖 机器人状态"),
+        _section(f"**账号**：{bot_name or '未知'}（{bot_id or '?'}）"),
+        _section(f"**连接**：{online_label}"),
+        _section(
+            f"**点歌系统**：{'开启' if music_enabled else '关闭'}\n"
+            f"**当前歌曲**："
+            + (
+                f"{current.title} - {current.artist or '未知歌手'}"
+                + ("（已暂停）" if paused else "")
+                if current
+                else "无"
+            )
+            + f"\n**待播**：{queue_len} 首 · 循环："
+            + {"off": "关闭", "one": "单曲", "all": "列表"}.get(loop_mode, "关闭")
+        ),
+        _context("已加入服务器：" + ("、".join(guilds[:5]) if guilds else "无")),
+        _buttons(
+            _button("当前队列", "menu:queue"),
+            _button("点歌帮助", "menu:help"),
+            _button("管理菜单", "menu:admin", "secondary"),
+        ),
+    ]
+    return [_card("info", modules)]
+
+
+def music_help_text() -> str:
+    return (
+        "**点歌帮助**\n"
+        "`点歌 歌名` 自动选可播放版本；`搜歌 歌名` 自己选版本\n"
+        "`QQ点歌 歌名` / `网易点歌 歌名` 指定音源\n"
+        "`队列` `切歌` `暂停` `继续` `停止` `音量 80` `循环`\n"
+        "先进入语音频道，点歌时机器人会自动加入。"
+    )

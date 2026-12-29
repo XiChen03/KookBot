@@ -1,0 +1,593 @@
+"""Chat commands and menu buttons for the KOOK bot."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+from khl import Event, PublicMessage
+
+from app_config import env_list, env_str
+from cards import (
+    admin_card,
+    help_card,
+    queue_card,
+    search_card,
+    status_card,
+)
+from kook_rest import KookAPIError, KookREST
+from music_manager import MusicCommandError, MusicManager
+
+logger = logging.getLogger(__name__)
+
+MENTION_RE = re.compile(r"\(met\)\d+\(met\)")
+ROLE_RE = re.compile(r"\(rol\)\d+\(rol\)")
+CHANNEL_RE = re.compile(r"\(chn\)\d+\(chn\)")
+
+
+def strip_kook_markup(text: str) -> str:
+    text = MENTION_RE.sub("", text or "")
+    text = ROLE_RE.sub("", text)
+    text = CHANNEL_RE.sub("", text)
+    return text.replace("\u200b", "").strip()
+
+
+def parse_music_request(text: str, action: str) -> Tuple[Optional[str], str]:
+    """Parse "点歌 ..." / "QQ点歌 ..." / "网易点歌 ..." forms.
+
+    Returns (source, query), source is qq / netease / None (use default).
+    """
+
+    raw = text.strip()
+    if raw and raw[0] in "/!！.":
+        raw = raw[1:].lstrip()
+    source_aliases = {
+        "qq": "qq",
+        "qq音乐": "qq",
+        "qqmusic": "qq",
+        "网易": "netease",
+        "网易云": "netease",
+        "网易云音乐": "netease",
+        "wyy": "netease",
+        "ne": "netease",
+    }
+    lower = raw.lower()
+    for source_text, source in source_aliases.items():
+        for separator in ("", " ", "：", ":"):
+            prefix = f"{source_text}{separator}{action}"
+            if lower.startswith(prefix.lower()):
+                query = raw[len(prefix) :].lstrip(" ：:　")
+                return source, query
+    if not lower.startswith(action.lower()):
+        return None, ""
+    rest = raw[len(action) :].lstrip(" ：:　")
+    parts = rest.split(maxsplit=1)
+    if parts:
+        first = parts[0].lower()
+        if first in source_aliases:
+            return source_aliases[first], parts[1].strip() if len(parts) > 1 else ""
+    return None, rest
+
+
+def source_label(source: Optional[str]) -> str:
+    if source == "qq":
+        return "QQ音乐"
+    if source == "netease":
+        return "网易云"
+    return "QQ音乐 + 网易云"
+
+
+class BotFeatures:
+    def __init__(
+        self,
+        *,
+        rest: KookREST,
+        music: MusicManager,
+        owner_ids: Sequence[str],
+        guild_names: Sequence[str],
+        bot_name: str,
+        bot_id: str,
+        get_status: Callable[[], Dict[str, Any]],
+    ) -> None:
+        self.rest = rest
+        self.music = music
+        self.owner_ids = {str(item) for item in owner_ids if item}
+        self.guild_names = list(guild_names)
+        self.bot_name = bot_name
+        self.bot_id = bot_id
+        self.get_status = get_status
+
+    # ----------------------------------------------------------- permissions
+
+    def admin_ids(self) -> Set[str]:
+        return self.owner_ids | {item for item in env_list("KOOK_ADMIN_IDS")}
+
+    def is_admin(self, user_id: Optional[str]) -> bool:
+        return bool(user_id) and str(user_id) in self.admin_ids()
+
+    # ---------------------------------------------------------------- helpers
+
+    async def reply(self, channel_id: str, content: str) -> None:
+        try:
+            await self.rest.send_message(channel_id, content, msg_type=9)
+        except Exception as exc:
+            logger.warning("send message failed: %s", exc)
+
+    async def reply_card(self, channel_id: str, card: List[Dict[str, Any]]) -> None:
+        try:
+            await self.rest.send_message(
+                channel_id,
+                json.dumps(card, ensure_ascii=False),
+                msg_type=10,
+            )
+        except Exception as exc:
+            logger.warning("send card failed: %s", exc)
+
+    async def user_voice_channel(
+        self, guild_id: str, user_id: str
+    ) -> Optional[Tuple[str, str]]:
+        items = await self.rest.fetch_joined_voice_channels(guild_id, user_id)
+        if not items:
+            return None
+        item = items[0]
+        channel_id = str(item.get("id") or item.get("channel_id") or "")
+        name = str(item.get("name") or "")
+        if not channel_id:
+            return None
+        if not name:
+            with_ctx = item.get("channel") or {}
+            if isinstance(with_ctx, dict):
+                name = str(with_ctx.get("name") or "")
+        if not name:
+            try:
+                detail = await self.rest.fetch_channel(channel_id)
+                name = str(detail.get("name") or "")
+            except KookAPIError:
+                name = channel_id
+        return channel_id, name
+
+    def _status_from_owner(self) -> Dict[str, Any]:
+        try:
+            return self.get_status() or {}
+        except Exception:
+            return {}
+
+    # --------------------------------------------------------------- messages
+
+    async def on_message(self, msg: Any) -> None:
+        try:
+            await self._on_message(msg)
+        except Exception:
+            logger.exception("message handler error")
+
+    async def _on_message(self, msg: Any) -> None:
+        if not isinstance(msg, PublicMessage):
+            return
+        if getattr(msg.author, "bot", False):
+            return
+        if msg.ctx.guild is None:
+            return
+        content = strip_kook_markup(msg.content or "")
+        if not content:
+            return
+        if content[0] in "/!！.":
+            content = content[1:].lstrip()
+        if not content:
+            return
+
+        guild_id = str(msg.ctx.guild.id)
+        channel_id = str(msg.ctx.channel.id)
+        user_id = str(msg.author_id)
+        user_name = (
+            getattr(msg.author, "nickname", "")
+            or getattr(msg.author, "username", "")
+            or user_id
+        )
+        lower = content.lower()
+
+        # Menus and help
+        if lower in {"帮助", "菜单", "help", "点歌帮助", "音乐菜单", "指令"}:
+            await self.reply_card(channel_id, help_card())
+            return
+        if lower in {"状态", "机器人状态", "status"}:
+            await self._send_status(channel_id)
+            return
+        if lower in {"管理", "管理菜单", "管理员菜单"}:
+            await self.reply_card(
+                channel_id,
+                admin_card(
+                    is_admin=self.is_admin(user_id),
+                    admins=sorted(self.admin_ids()),
+                ),
+            )
+            return
+        if lower in {"管理员列表", "管理列表"}:
+            await self.reply(
+                channel_id,
+                "**管理员**：" + ("、".join(sorted(self.admin_ids())) if self.admin_ids() else "无"),
+            )
+            return
+        if lower in {"队列", "播放列表", "歌单"}:
+            await self._send_queue(channel_id)
+            return
+
+        # Playback controls
+        if lower in {"切歌", "下一首", "跳过"}:
+            await self._do_skip(channel_id)
+            return
+        if lower in {"暂停", "暂停播放"}:
+            await self._do_pause(channel_id)
+            return
+        if lower in {"继续", "继续播放", "恢复", "播放"}:
+            await self._do_resume(channel_id)
+            return
+        if lower in {"停止", "停止播放", "停歌"}:
+            await self._do_stop(channel_id)
+            return
+        if lower in {"离开语音", "退房"}:
+            await self._do_stop(channel_id)
+            return
+        if lower in {"加入语音", "进语音"}:
+            await self._do_join_voice(guild_id, channel_id, user_id)
+            return
+        if lower.startswith("音量"):
+            await self._do_volume(channel_id, content)
+            return
+        if lower.startswith("循环"):
+            await self._do_loop(channel_id, content)
+            return
+        if lower in {"清空队列", "清空播放列表"}:
+            await self._do_clear(channel_id, user_id)
+            return
+
+        # Music search / point
+        if lower.startswith("搜歌") or any(
+            lower.startswith(prefix)
+            for prefix in ("qq搜歌", "qq 搜歌", "qq音乐搜歌", "网易搜歌", "网易 搜歌", "网易云搜歌")
+        ):
+            source, query = parse_music_request(content, "搜歌")
+            await self._do_search(guild_id, channel_id, user_id, user_name, source, query)
+            return
+        if lower.startswith("点歌") or any(
+            lower.startswith(prefix)
+            for prefix in ("qq点歌", "qq 点歌", "qq音乐点歌", "网易点歌", "网易 点歌", "网易云点歌")
+        ):
+            source, query = parse_music_request(content, "点歌")
+            await self._do_point(guild_id, channel_id, user_id, user_name, source, query)
+            return
+
+    async def _send_queue(self, channel_id: str) -> None:
+        snap = self.music.snapshot()
+        await self.reply_card(
+            channel_id,
+            queue_card(
+                self.music.current,
+                list(self.music.queue),
+                paused=bool(snap.get("paused")),
+                loop_mode=str(snap.get("loop_mode") or "off"),
+                voice_channel=str(snap.get("voice_channel_name") or ""),
+            ),
+        )
+
+    async def _send_status(self, channel_id: str) -> None:
+        status = self._status_from_owner()
+        snap = self.music.snapshot()
+        await self.reply_card(
+            channel_id,
+            status_card(
+                bot_name=status.get("bot_name") or self.bot_name,
+                bot_id=status.get("bot_id") or self.bot_id,
+                online=status.get("online"),
+                music_enabled=bool(snap.get("enabled")),
+                current=self.music.current,
+                paused=bool(snap.get("paused")),
+                queue_len=int(snap.get("queue_len") or 0),
+                guilds=list(status.get("guilds") or self.guild_names),
+                loop_mode=str(snap.get("loop_mode") or "off"),
+            ),
+        )
+
+    async def _do_search(
+        self,
+        guild_id: str,
+        channel_id: str,
+        user_id: str,
+        user_name: str,
+        source: Optional[str],
+        query: str,
+    ) -> None:
+        if not query:
+            await self.reply_card(channel_id, help_card())
+            return
+        try:
+            tracks, errors, sid = await self.music.search_menu(
+                query,
+                source=source,
+                user_id=user_id,
+                user_name=user_name,
+                channel_id=channel_id,
+                limit=6,
+            )
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        except Exception as exc:
+            logger.exception("search failed")
+            await self.reply(channel_id, f"❌ 搜索失败：{exc}")
+            return
+        label = source_label(source or env_str("KOOK_MUSIC_SOURCE", "all"))
+        await self.reply_card(channel_id, search_card(query, tracks, sid, label))
+        if errors and not tracks:
+            await self.reply(channel_id, "⚠️ " + "；".join(errors))
+
+    async def _do_point(
+        self,
+        guild_id: str,
+        channel_id: str,
+        user_id: str,
+        user_name: str,
+        source: Optional[str],
+        query: str,
+    ) -> None:
+        if not query:
+            await self.reply_card(channel_id, help_card())
+            return
+        voice = await self.user_voice_channel(guild_id, user_id)
+        if voice is None:
+            await self.reply(channel_id, "🎤 请先进入一个语音频道，再发送点歌指令")
+            return
+        voice_id, voice_name = voice
+        try:
+            track = await self.music.point(
+                query,
+                source=source,
+                user_id=user_id,
+                user_name=user_name,
+                channel_id=channel_id,
+                guild_id=guild_id,
+                voice_channel_id=voice_id,
+                voice_channel_name=voice_name,
+                limit=10,
+            )
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        except Exception as exc:
+            logger.exception("point failed")
+            await self.reply(channel_id, f"❌ 点歌失败：{exc}")
+            return
+        await self.reply(
+            channel_id,
+            f"🎵 已点歌：**{track.title}** - {track.artist or '未知歌手'}"
+            f"（{track.source_label}）",
+        )
+
+    async def _do_join_voice(
+        self, guild_id: str, channel_id: str, user_id: str
+    ) -> None:
+        voice = await self.user_voice_channel(guild_id, user_id)
+        if voice is None:
+            await self.reply(channel_id, "🎤 请先进入一个语音频道")
+            return
+        voice_id, voice_name = voice
+        try:
+            joined = await self.music.join_voice(
+                guild_id=guild_id,
+                voice_channel_id=voice_id,
+                voice_channel_name=voice_name,
+                text_channel_id=channel_id,
+            )
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        await self.reply(
+            channel_id,
+            "🎧 已加入语音频道" if joined else "🎧 机器人已经在这个语音频道里了",
+        )
+
+    async def _do_skip(self, channel_id: str) -> None:
+        try:
+            await self.music.skip()
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        await self.reply(channel_id, "⏭ 正在切歌…")
+
+    async def _do_pause(self, channel_id: str) -> None:
+        try:
+            changed = await self.music.pause()
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        await self.reply(channel_id, "⏸ 已暂停" if changed else "当前已经是暂停状态")
+
+    async def _do_resume(self, channel_id: str) -> None:
+        try:
+            changed = await self.music.resume()
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        await self.reply(channel_id, "▶ 已继续播放" if changed else "当前正在播放")
+
+    async def _do_stop(self, channel_id: str) -> None:
+        try:
+            stopped = await self.music.stop()
+        except Exception as exc:
+            logger.exception("stop failed")
+            await self.reply(channel_id, f"❌ 停止失败：{exc}")
+            return
+        await self.reply(
+            channel_id,
+            "⏹ 已停止播放并离开语音频道" if stopped else "当前没有在播放",
+        )
+
+    async def _do_volume(self, channel_id: str, content: str) -> None:
+        arg = content[2:].strip().lstrip("：: ").replace("%", "")
+        if not arg:
+            await self.reply(channel_id, f"🔊 当前音量：{self.music.volume}（发送 `音量 0-100` 调整）")
+            return
+        try:
+            volume = int(arg)
+        except ValueError:
+            await self.reply(channel_id, "用法：`音量 0-100`")
+            return
+        new_volume = await self.music.set_volume(volume)
+        await self.reply(channel_id, f"🔊 音量已设置为 {new_volume}")
+
+    async def _do_loop(self, channel_id: str, content: str) -> None:
+        arg = content[2:].strip().lstrip("：: ")
+        mapping = {
+            "": None,
+            "关闭": "off",
+            "关": "off",
+            "off": "off",
+            "单曲": "one",
+            "单曲循环": "one",
+            "one": "one",
+            "列表": "all",
+            "列表循环": "all",
+            "all": "all",
+        }
+        if arg.lower() not in mapping:
+            await self.reply(channel_id, "用法：`循环 关闭` / `循环 单曲` / `循环 列表`")
+            return
+        mode = mapping[arg.lower()]
+        if mode is None:
+            cycle = {"off": "all", "all": "one", "one": "off"}
+            mode = cycle.get(self.music.loop_mode, "off")
+        try:
+            mode = await self.music.set_loop(mode)
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        await self.reply(
+            channel_id,
+            "🔁 循环模式：" + {"off": "关闭", "one": "单曲循环", "all": "列表循环"}[mode],
+        )
+
+    async def _do_clear(self, channel_id: str, user_id: str) -> None:
+        if not self.is_admin(user_id):
+            await self.reply(channel_id, "❌ 只有管理员可以清空队列")
+            return
+        count = await self.music.clear_queue()
+        await self.reply(channel_id, f"🧹 已清空 {count} 首待播歌曲")
+
+    # ---------------------------------------------------------------- buttons
+
+    async def on_button(self, event: Any) -> None:
+        try:
+            await self._on_button(event)
+        except Exception:
+            logger.exception("button handler error")
+
+    async def _on_button(self, event: Any) -> None:
+        if not isinstance(event, Event):
+            return
+        body = event.body if isinstance(event.body, dict) else {}
+        value = str(body.get("value") or "")
+        if not value:
+            return
+        user_id = str(body.get("user_id") or event.author_id or "")
+        channel_id = str(body.get("target_id") or event.target_id or "")
+        if not channel_id:
+            return
+        user_info = body.get("user_info") or {}
+        if isinstance(user_info, dict):
+            user_name = str(
+                user_info.get("nickname") or user_info.get("username") or user_id
+            )
+        else:
+            user_name = user_id
+
+        if value == "menu:help":
+            await self.reply_card(channel_id, help_card())
+            return
+        if value == "menu:queue":
+            await self._send_queue(channel_id)
+            return
+        if value == "menu:status":
+            await self._send_status(channel_id)
+            return
+        if value == "menu:admin":
+            await self.reply_card(
+                channel_id,
+                admin_card(
+                    is_admin=self.is_admin(user_id),
+                    admins=sorted(self.admin_ids()),
+                ),
+            )
+            return
+        if value == "admin:clear_queue":
+            if not self.is_admin(user_id):
+                await self.reply(channel_id, "❌ 没有管理员权限")
+                return
+            count = await self.music.clear_queue()
+            await self.reply(channel_id, f"🧹 已清空 {count} 首待播歌曲")
+            return
+        if value == "music:skip":
+            await self._do_skip(channel_id)
+            return
+        if value == "music:pause":
+            await self._do_pause(channel_id)
+            return
+        if value == "music:resume":
+            await self._do_resume(channel_id)
+            return
+        if value == "music:stop":
+            await self._do_stop(channel_id)
+            return
+        if value.startswith("music:pick:"):
+            parts = value.split(":")
+            if len(parts) != 4:
+                return
+            sid = parts[2]
+            try:
+                index = int(parts[3])
+            except ValueError:
+                return
+            await self._pick_search(sid, index, user_id, user_name, channel_id)
+
+    async def _pick_search(
+        self,
+        sid: str,
+        index: int,
+        user_id: str,
+        user_name: str,
+        channel_id: str,
+    ) -> None:
+        try:
+            channel = await self.rest.fetch_channel(channel_id)
+            guild_id = str(channel.get("guild_id") or "")
+        except KookAPIError as exc:
+            await self.reply(channel_id, f"❌ 无法识别频道：{exc}")
+            return
+        voice = await self.user_voice_channel(guild_id, user_id)
+        if voice is None:
+            await self.reply(channel_id, "🎤 请先进入一个语音频道，再点击点歌按钮")
+            return
+        voice_id, voice_name = voice
+        try:
+            track = await self.music.pick_search(
+                sid,
+                index,
+                user_id=user_id,
+                user_name=user_name,
+                channel_id=channel_id,
+                guild_id=guild_id,
+                voice_channel_id=voice_id,
+                voice_channel_name=voice_name,
+            )
+        except MusicCommandError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        except Exception as exc:
+            logger.exception("pick search failed")
+            await self.reply(channel_id, f"❌ 点歌失败：{exc}")
+            return
+        await self.reply(
+            channel_id,
+            f"🎵 已点歌：**{track.title}** - {track.artist or '未知歌手'}"
+            f"（{track.source_label}）",
+        )

@@ -1,0 +1,45 @@
+KookBot — 第三方组件说明
+=========================
+
+本程序包含/使用以下第三方组件。各组件的版权与许可归其作者所有。
+
+FFmpeg（随发布包附带 ffmpeg.exe）
+---------------------------------
+文件名：ffmpeg.exe
+版本：ffmpeg 9.0.2-essentials_build-www.gyan.dev
+版权所有：(c) 2000-2026 the FFmpeg developers
+许可：GNU General Public License v3（本构建启用了 --enable-gpl --enable-version3）
+许可证全文：见同目录 LICENSE-FFMPEG-GPLv3.txt
+源码：https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+构建来源：https://www.gyan.dev/ffmpeg/builds/
+
+FFmpeg 为独立可执行文件，通过命令行调用，不修改其二进制。
+
+Python 运行时与打包
+-------------------
+- Python 3.12 (PSF License)
+- PyInstaller (GPLv2 with bootloader exception)
+- Tcl/Tk (BSD-style)
+
+主要 Python 依赖
+----------------
+- khl.py (MIT)             https://github.com/TWT233/khl.py
+- aiohttp (Apache-2.0)     https://github.com/aio-libs/aiohttp
+- python-dotenv (BSD-3)    https://github.com/theskumar/python-dotenv
+- Pillow (HPND)            https://github.com/python-pillow/Pillow
+- pystray (LGPLv3)         https://github.com/moses-palmer/pystray
+- psutil (BSD-3)           https://github.com/giampaolo/psutil
+- PyCryptodome (BSD-2)     https://github.com/Legrandin/pycryptodome
+- APScheduler (MIT)        https://github.com/agronholm/apscheduler
+- tzdata / tzlocal         https://github.com/python/tzdata
+
+说明
+----
+上述 Python 依赖已打包进 KookBot.exe 供本程序运行使用。完整许可文本可在各项目
+仓库或其安装包中查阅。
+
+音乐平台
+--------
+QQ 音乐、网易云音乐的名称、标识、音频和封面归各自权利人所有。
+本程序通过其公开网页接口搜索、获取音频流，仅用于个人/小圈子点歌；
+不代表获得任何平台授权或许可，请勿用于商业再分发。

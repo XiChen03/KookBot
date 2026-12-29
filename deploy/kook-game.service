@@ -1,0 +1,17 @@
+[Unit]
+Description=KOOK game-status bot (七日世界)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# 改成你实际的项目目录
+WorkingDirectory=/opt/kook-game
+ExecStart=/opt/kook-game/.venv/bin/python /opt/kook-game/main.py --worker
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONUTF8=1
+
+[Install]
+WantedBy=multi-user.target

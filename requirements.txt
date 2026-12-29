@@ -1,0 +1,6 @@
+khl.py==0.3.17
+aiohttp>=3.9,<4
+python-dotenv>=1.0,<2
+Pillow>=10,<14
+pystray>=0.19.5,<1
+psutil>=5.9,<8

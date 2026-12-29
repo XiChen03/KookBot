@@ -1,0 +1,16 @@
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+*.log
+tests
+README.md
+deploy
+assets/bin
+dist
+build
+runtime
+logs
