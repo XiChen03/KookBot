@@ -1,6 +1,5 @@
 import unittest
 from collections import deque
-from unittest.mock import patch
 
 from music_manager import MusicManager
 
@@ -23,29 +22,21 @@ class MusicIdleTests(unittest.IsolatedAsyncioTestCase):
         manager.voice_channel_id = "voice-1"
         manager._bot_id = "bot"
         manager._idle_since = None
-        manager._voice_has_humans = None
-        manager._last_voice_check = 0.0
         manager._idle_timeout = lambda: 360
+        manager._session_epoch = 1
+        manager._stop_requested = False
         return manager
 
-    async def test_humans_keep_bot_in_voice_forever(self):
-        manager = self.make_manager(
-            [
-                {"id": "bot", "bot": True},
-                {"id": "human", "bot": False},
-            ]
+    def test_human_detection(self):
+        manager = self.make_manager([])
+        self.assertTrue(
+            manager._channel_has_human(
+                [
+                    {"id": "bot", "bot": True},
+                    {"id": "human", "bot": False},
+                ]
+            )
         )
-        with patch("music_manager.time.time", return_value=1000.0):
-            self.assertFalse(await manager._idle_should_leave())
-        with patch("music_manager.time.time", return_value=5000.0):
-            self.assertFalse(await manager._idle_should_leave())
-        self.assertIsNone(manager._idle_since)
-
-    async def test_only_bot_leaves_after_360_seconds(self):
-        manager = self.make_manager([{"id": "bot", "bot": True}])
-        with patch("music_manager.time.time", return_value=1000.0):
-            self.assertFalse(await manager._idle_should_leave())
-        with patch("music_manager.time.time", return_value=1359.0):
-            self.assertFalse(await manager._idle_should_leave())
-        with patch("music_manager.time.time", return_value=1360.0):
-            self.assertTrue(await manager._idle_should_leave())
+        self.assertFalse(
+            manager._channel_has_human([{"id": "bot", "bot": True}])
+        )

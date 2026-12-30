@@ -1332,7 +1332,7 @@ class KookBotSettingsApp:
         )
         add_row(
             2,
-            "独自在语音闲置多久退出（秒）",
+            "独自在语音频道多久后退出（秒）",
             ttk.Spinbox(grid, from_=0, to=3600, increment=30, width=8, textvariable=self.music_idle_var),
         )
         add_row(

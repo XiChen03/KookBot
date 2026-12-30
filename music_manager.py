@@ -95,8 +95,8 @@ class MusicManager:
         self._position = 0.0
         self._notified_current = False
         self._idle_since: Optional[float] = None
-        self._voice_has_humans: Optional[bool] = None
-        self._last_voice_check = 0.0
+        self._alone_since: Optional[float] = None
+        self._occupancy_task: Optional[asyncio.Task] = None
         self._last_leave = 0.0
         self._search_sessions: Dict[str, SearchSession] = {}
         self._history: Deque[Track] = deque(maxlen=30)
@@ -506,8 +506,7 @@ class MusicManager:
 
         self.voice_channel_id = voice_channel_id
         self.voice_channel_name = voice_channel_name
-        self._voice_has_humans = None
-        self._last_voice_check = 0.0
+        self._alone_since = None
         self.guild_id = guild_id
         self.text_channel_id = text_channel_id
         self._encoder = encoder
@@ -526,6 +525,10 @@ class MusicManager:
         )
         self._keepalive_task = asyncio.create_task(
             self._keepalive_loop(), name="music-keepalive"
+        )
+        self._occupancy_task = asyncio.create_task(
+            self._occupancy_loop(self._session_epoch),
+            name="music-occupancy",
         )
 
     async def _spawn_encoder(
@@ -680,9 +683,6 @@ class MusicManager:
                         self._current_headers = {}
                         self._idle_since = None
                         continue
-                    if await self._idle_should_leave():
-                        await self._notify_idle_leave()
-                        break
                     await self._feed_silence()
                     continue
                 await self._play_current()
@@ -707,8 +707,6 @@ class MusicManager:
                 return
             if not self.paused:
                 if self.current is not None or self.queue:
-                    return
-                if await self._idle_should_leave():
                     return
             try:
                 stdin.write(SILENCE_FRAME)
@@ -825,6 +823,48 @@ class MusicManager:
     async def _notify_idle_leave(self) -> None:
         await self._notify("⏸ 语音频道只剩机器人，已自动离开。")
 
+    def _channel_has_human(self, users: List[Dict[str, Any]]) -> bool:
+        return any(
+            str(user.get("id") or "") != self._bot_id
+            and not bool(user.get("bot"))
+            for user in users
+        )
+
+    async def _occupancy_loop(self, epoch: int) -> None:
+        try:
+            while not self._stop_requested:
+                await asyncio.sleep(5)
+                if self._session_epoch != epoch or self._stop_requested:
+                    return
+                channel_id = self.voice_channel_id
+                if not channel_id:
+                    return
+                timeout = self._idle_timeout()
+                if timeout <= 0:
+                    self._alone_since = None
+                    continue
+                try:
+                    users = await self.rest.fetch_voice_channel_users(channel_id)
+                except Exception as exc:
+                    logger.warning("检查语音频道成员失败，暂不自动退出：%s", exc)
+                    self._alone_since = None
+                    continue
+                if self._channel_has_human(users):
+                    self._alone_since = None
+                    continue
+                now = time.time()
+                if self._alone_since is None:
+                    self._alone_since = now
+                    continue
+                if now - self._alone_since >= timeout:
+                    self._stop_requested = True
+                    await self._notify_idle_leave()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("语音频道占用检查异常：%s", exc)
+
     async def _notify(self, text: str) -> None:
         channel_id = self.text_channel_id
         if not channel_id:
@@ -833,35 +873,6 @@ class MusicManager:
             await self.rest.send_message(channel_id, text, msg_type=9)
         except Exception as exc:  # never let notifications kill playback
             logger.warning("music notification failed: %s", exc)
-
-    async def _idle_should_leave(self) -> bool:
-        if self.paused or self.current is not None or self.queue:
-            return False
-        timeout = self._idle_timeout()
-        if timeout <= 0 or not self.voice_channel_id:
-            return False
-        now = time.time()
-        if now - self._last_voice_check >= 5:
-            self._last_voice_check = now
-            try:
-                users = await self.rest.fetch_voice_channel_users(
-                    self.voice_channel_id
-                )
-                self._voice_has_humans = any(
-                    str(user.get("id") or "") != self._bot_id
-                    and not bool(user.get("bot"))
-                    for user in users
-                )
-            except Exception as exc:
-                logger.warning("检查语音频道成员失败，暂不自动退出：%s", exc)
-                self._voice_has_humans = True
-        if self._voice_has_humans is not False:
-            self._idle_since = None
-            return False
-        if self._idle_since is None:
-            self._idle_since = now
-            return False
-        return now - self._idle_since >= timeout
 
     async def _keepalive_loop(self) -> None:
         try:
@@ -911,6 +922,12 @@ class MusicManager:
                 await task
 
     async def _cleanup_session(self, epoch: int) -> None:
+        occupancy = self._occupancy_task
+        if occupancy is not None and not occupancy.done():
+            occupancy.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await occupancy
+        self._occupancy_task = None
         keepalive = self._keepalive_task
         if keepalive is not None and not keepalive.done():
             keepalive.cancel()
@@ -952,6 +969,7 @@ class MusicManager:
         self._current_url = None
         self._current_headers = {}
         self._idle_since = None
+        self._alone_since = None
         self._stop_requested = False
         self._skip_requested = False
         self._restart_requested = False
