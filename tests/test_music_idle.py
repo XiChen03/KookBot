@@ -1,5 +1,6 @@
 import unittest
 from collections import deque
+from unittest.mock import patch
 
 from music_manager import MusicManager
 
@@ -40,3 +41,9 @@ class MusicIdleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(
             manager._channel_has_human([{"id": "bot", "bot": True}])
         )
+
+    def test_zero_idle_timeout_is_preserved(self):
+        with patch.dict(
+            "os.environ", {"KOOK_MUSIC_IDLE_LEAVE": "0"}
+        ):
+            self.assertEqual(MusicManager._idle_timeout(), 0)

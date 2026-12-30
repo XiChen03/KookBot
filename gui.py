@@ -54,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.13.0"
+APP_VERSION = "2.14.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -1332,7 +1332,7 @@ class KookBotSettingsApp:
         )
         add_row(
             2,
-            "独自在语音频道多久后退出（秒）",
+            "独自在语音频道多久后退出（秒，0=永不）",
             ttk.Spinbox(grid, from_=0, to=3600, increment=30, width=8, textvariable=self.music_idle_var),
         )
         add_row(

@@ -46,7 +46,32 @@ def parse_qq_playlist_id(text: str) -> Optional[str]:
         values = params.get(key) or []
         if values and str(values[0]).isdigit():
             return str(values[0])
+    path_match = re.search(r"/playlist/(\d+)", parsed.path)
+    if path_match:
+        return path_match.group(1)
     return None
+
+
+def parse_playlist_link(text: str) -> Tuple[Optional[str], Optional[str]]:
+    """Return (source, id) for a QQ Music or NetEase playlist link."""
+
+    raw = (text or "").strip()
+    if raw.isdigit():
+        return "qq", raw
+    match = re.search(r"https?://\S+", raw)
+    if not match:
+        return None, None
+    link = match.group(0)
+    host = urlparse(link).netloc.lower()
+    if "music.163.com" in host or host.endswith("163.com"):
+        id_match = re.search(r"[?&#]id=(\d+)", link)
+        if id_match:
+            return "netease", id_match.group(1)
+        return None, None
+    if "qq.com" in host:
+        playlist_id = parse_qq_playlist_id(link)
+        return ("qq", playlist_id) if playlist_id else (None, None)
+    return None, None
 
 ADMIN_ADD_COMMANDS = {
     "添加管理员",
@@ -572,11 +597,11 @@ class BotFeatures:
         user_name: str,
         link: str,
     ) -> None:
-        playlist_id = parse_qq_playlist_id(link)
-        if not playlist_id:
+        source, playlist_id = parse_playlist_link(link)
+        if not source or not playlist_id:
             await self.reply(
                 channel_id,
-                "用法：`歌单 QQ音乐歌单链接`，例如 `歌单 https://y.qq.com/n/ryqq/playlist/3090697143`",
+                "用法：`歌单 QQ音乐/网易云歌单链接`",
             )
             return
         voice = await self.user_voice_channel(guild_id, user_id)
@@ -587,7 +612,12 @@ class BotFeatures:
             return
         voice_id, voice_name = voice
         try:
-            name, tracks = await self.music.api.fetch_qq_playlist(playlist_id)
+            if source == "netease":
+                name, tracks = await self.music.api.fetch_netease_playlist(
+                    playlist_id
+                )
+            else:
+                name, tracks = await self.music.api.fetch_qq_playlist(playlist_id)
         except Exception as exc:
             logger.exception("fetch playlist failed")
             await self.reply(channel_id, f"❌ 读取歌单失败：{exc}")

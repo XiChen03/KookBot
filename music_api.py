@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ QQ_SMARTBOX_URL = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg"
 QQ_PLAYLIST_URL = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg"
 QQ_VKEY_URL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 NETEASE_SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
+NETEASE_PLAYLIST_URL = "https://music.163.com/api/v6/playlist/detail"
+NETEASE_SONG_DETAIL_URL = "https://music.163.com/api/song/detail"
 NETEASE_STREAM_URL = "https://music.163.com/api/song/enhance/player/url"
 
 UA = (
@@ -360,6 +363,10 @@ class MusicAPI:
             if isinstance(data, dict)
             else []
         )
+        return self._parse_netease_songs(raw_songs)[:limit]
+
+    @staticmethod
+    def _parse_netease_songs(raw_songs: Sequence[Any]) -> List[Track]:
         result: List[Track] = []
         for song in raw_songs:
             if not isinstance(song, dict):
@@ -386,7 +393,53 @@ class MusicAPI:
                     vip=fee in (1, 4),
                 )
             )
-        return result[:limit]
+        return result
+
+    async def fetch_netease_playlist(
+        self, playlist_id: str
+    ) -> Tuple[str, List[Track]]:
+        """Fetch a NetEase playlist in order, expanding trackIds in batches."""
+
+        playlist_id = str(playlist_id).strip()
+        data = await self._json(
+            "GET",
+            NETEASE_PLAYLIST_URL,
+            headers=self._netease_headers(),
+            params={"id": playlist_id},
+        )
+        playlist = data.get("playlist") if isinstance(data, dict) else None
+        if not isinstance(playlist, dict):
+            raise MusicError("没有找到这个网易云歌单（可能是私密歌单）")
+        name = str(playlist.get("name") or f"歌单 {playlist_id}")
+        track_ids: List[str] = []
+        for item in playlist.get("trackIds") or []:
+            if isinstance(item, dict) and item.get("id") is not None:
+                track_ids.append(str(item["id"]))
+            elif isinstance(item, (str, int)):
+                track_ids.append(str(item))
+        tracks: List[Track] = []
+        if track_ids:
+            for start in range(0, len(track_ids), 100):
+                chunk = track_ids[start : start + 100]
+                ids = [int(item) for item in chunk if str(item).isdigit()]
+                if not ids:
+                    continue
+                detail = await self._json(
+                    "GET",
+                    NETEASE_SONG_DETAIL_URL,
+                    headers=self._netease_headers(),
+                    params={"ids": json.dumps(ids, separators=(",", ":"))},
+                )
+                tracks.extend(
+                    self._parse_netease_songs(
+                        detail.get("songs") if isinstance(detail, dict) else []
+                    )
+                )
+        else:
+            tracks = self._parse_netease_songs(playlist.get("tracks") or [])
+        if not tracks:
+            raise MusicError("这个歌单里没有可播放的歌曲")
+        return name, tracks
 
     async def search(
         self, query: str, source: str = "all", limit: int = 10

@@ -1,6 +1,7 @@
 import unittest
 
 from bot_features import (
+    parse_playlist_link,
     parse_music_request,
     parse_qq_playlist_id,
     strip_kook_markup,
@@ -45,6 +46,26 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(parse_qq_playlist_id(link), "3090697143")
         self.assertEqual(parse_qq_playlist_id("3090697143"), "3090697143")
         self.assertIsNone(parse_qq_playlist_id("https://example.com/?id=1"))
+
+    def test_playlist_link_source_detection(self):
+        self.assertEqual(
+            parse_playlist_link(
+                "https://music.163.com/#/playlist?id=3779629"
+            ),
+            ("netease", "3779629"),
+        )
+        self.assertEqual(
+            parse_playlist_link(
+                "https://y.music.163.com/m/playlist?id=10017270914&userid=1"
+            ),
+            ("netease", "10017270914"),
+        )
+        self.assertEqual(
+            parse_playlist_link(
+                "https://y.qq.com/n/ryqq/playlist/3090697143"
+            ),
+            ("qq", "3090697143"),
+        )
 
 
 if __name__ == "__main__":
