@@ -54,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.10.0"
+APP_VERSION = "2.11.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -815,6 +815,7 @@ class KookBotSettingsApp:
             text="启用",
             variable=self.schedule_enabled_var,
             style="Card.TCheckbutton",
+            command=self._on_schedule_enabled_toggled,
         ).pack(side="left")
         tk.Label(form, text="（HH:MM）", bg=CARD, fg=MUTED, font=self.font_small).pack(side="left", padx=(8, 0))
 
@@ -1094,10 +1095,41 @@ class KookBotSettingsApp:
             return False
         if footer:
             self.set_footer(footer)
+        try:
+            REFRESH_REQUEST_FILE.write_text(str(time.time()), encoding="utf-8")
+        except OSError:
+            pass
         return True
 
     def _on_fallback_changed(self) -> None:
         self._persist_schedule("定时外显示默认游戏的设置已保存。")
+
+    def _on_schedule_enabled_toggled(self) -> None:
+        selection = self.schedule_tree.selection()
+        if not selection:
+            return
+        try:
+            index = int(selection[0])
+        except ValueError:
+            return
+        if not (0 <= index < len(self._schedules)):
+            return
+        entry = self._schedules[index]
+        desired = bool(self.schedule_enabled_var.get())
+        if bool(entry.get("enabled", True)) == desired:
+            return
+        previous = entry.get("enabled", True)
+        entry["enabled"] = desired
+        footer = (
+            "已启用选中计划，后台会立即切换。"
+            if desired
+            else "已停用选中计划，后台会立即切换。"
+        )
+        if not self._persist_schedule(footer):
+            entry["enabled"] = previous
+            self.schedule_enabled_var.set(bool(previous))
+            return
+        self._refresh_schedule_tree(select_index=index)
 
     def _refresh_schedule_tree(self, *, select_index: int | None = None) -> None:
         for item in self.schedule_tree.get_children():
@@ -1151,7 +1183,7 @@ class KookBotSettingsApp:
             )
             self.game_search_status_label.config(fg=GREEN)
         self._update_selected_game_ui()
-        self.set_footer("已载入选中计划，修改后点「更新选中」。")
+        self.set_footer("已载入选中计划；改时间后点「更新选中」，启用复选框会立即生效。")
 
     def add_schedule(self) -> None:
         entry = self._schedule_from_form()
