@@ -2,7 +2,13 @@ import unittest
 
 from cards import bili_link_card, video_card, web_page_card, web_search_card
 from web_page import WebPageInfo
-from web_search import BiliVideo, WebResult, _strip_tags, extract_bvid
+from web_search import (
+    BiliVideo,
+    WebResult,
+    _parse_bing_html,
+    _strip_tags,
+    extract_bvid,
+)
 
 
 class WebSearchTests(unittest.TestCase):
@@ -67,3 +73,16 @@ class WebSearchTests(unittest.TestCase):
         self.assertIn("B站视频", text)
         self.assertIn("https://www.bilibili.com/video/BV1482CzvEVM", text)
         self.assertIn("https://example.com/cover.jpg", text)
+
+    def test_bing_html_parser_keeps_web_order(self):
+        page = (
+            '<span>253,000 条结果</span>'
+            '<li class="b_algo"><h2><a href="https://a.example">A 标题</a></h2>'
+            "<p>A 摘要</p></li>"
+            '<li class="b_algo"><h2><a href="https://b.example">B 标题</a></h2>'
+            "<p>B 摘要</p></li>"
+        )
+        results, count = _parse_bing_html(page)
+        self.assertEqual(count, 253000)
+        self.assertEqual([item.title for item in results], ["A 标题", "B 标题"])
+        self.assertEqual([item.url for item in results], ["https://a.example", "https://b.example"])
