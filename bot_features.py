@@ -14,9 +14,10 @@ from urllib.parse import parse_qs, urlparse
 
 from khl import Event, PublicMessage
 
-from app_config import env_list, env_str, update_env_file
+from app_config import env_bool, env_list, env_str, update_env_file
 from cards import (
     admin_card,
+    bili_link_card,
     help_card,
     queue_card,
     search_card,
@@ -31,6 +32,7 @@ from music_manager import MusicCommandError, MusicManager
 from web_page import fetch_web_page
 from web_search import (
     download_bilibili_video,
+    fetch_bilibili_info,
     resolve_bvid_text,
     resolve_bilibili_video,
     search_bilibili,
@@ -968,6 +970,15 @@ class BotFeatures:
                 channel_id,
                 "用法：`B站视频 BV号` 或 `B站视频 https://www.bilibili.com/video/BV...`",
             )
+            return
+        if not env_bool("KOOK_BILIBILI_UPLOAD", False):
+            try:
+                video = await fetch_bilibili_info(bvid)
+            except Exception as exc:
+                logger.warning("fetch bilibili info failed: %s", exc)
+                await self.reply(channel_id, f"❌ 解析 B站视频失败：{exc}")
+                return
+            await self.reply_card(channel_id, bili_link_card(video))
             return
         try:
             video = await resolve_bilibili_video(bvid)

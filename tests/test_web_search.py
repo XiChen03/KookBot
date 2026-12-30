@@ -1,8 +1,8 @@
 import unittest
 
-from cards import video_card, web_page_card, web_search_card
+from cards import bili_link_card, video_card, web_page_card, web_search_card
 from web_page import WebPageInfo
-from web_search import WebResult, _strip_tags, extract_bvid
+from web_search import BiliVideo, WebResult, _strip_tags, extract_bvid
 
 
 class WebSearchTests(unittest.TestCase):
@@ -51,3 +51,18 @@ class WebSearchTests(unittest.TestCase):
         self.assertIn("网页预览", page_text)
         self.assertIn("click': 'link'", page_text)
         self.assertIn("https://example.com", page_text)
+
+    def test_bilibili_link_card(self):
+        card = bili_link_card(
+            BiliVideo(
+                bvid="BV1482CzvEVM",
+                title="B站测试",
+                url="https://www.bilibili.com/video/BV1482CzvEVM",
+                owner="UP主",
+                cover="http://example.com/cover.jpg",
+            )
+        )
+        text = str(card)
+        self.assertIn("B站视频", text)
+        self.assertIn("https://www.bilibili.com/video/BV1482CzvEVM", text)
+        self.assertIn("https://example.com/cover.jpg", text)

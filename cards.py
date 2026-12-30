@@ -303,6 +303,31 @@ def web_page_card(page: Any) -> List[Dict[str, Any]]:
     return [_card("primary", modules)]
 
 
+def bili_link_card(video: Any) -> List[Dict[str, Any]]:
+    title = str(getattr(video, "title", "") or "B站视频").replace("[", "［").replace("]", "］")
+    url = str(getattr(video, "url", "") or "")
+    owner = str(getattr(video, "owner", "") or "")
+    cover = str(getattr(video, "cover", "") or "")
+    if cover.startswith("http://"):
+        cover = "https://" + cover[len("http://") :]
+    text = f"**[{title}]({url})**"
+    if owner:
+        text += f"\nUP主：{owner}"
+    modules: List[Dict[str, Any]] = [
+        _header("🎬 B站视频"),
+        _section(text),
+    ]
+    if cover:
+        modules.append(
+            {
+                "type": "image-group",
+                "elements": [{"type": "image", "src": cover}],
+            }
+        )
+    modules.append(_buttons(_link_button("在 B站打开", url)))
+    return [_card("primary", modules)]
+
+
 def admin_card(*, is_admin: bool, admins: Sequence[str]) -> List[Dict[str, Any]]:
     if not is_admin:
         return [

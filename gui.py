@@ -56,7 +56,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.16.0"
+APP_VERSION = "2.17.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -192,6 +192,9 @@ class KookBotSettingsApp:
         )
         self.music_max_queue_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_MAX_QUEUE", 30, 1, 100))
+        )
+        self.bilibili_upload_var = tk.BooleanVar(
+            value=env_bool("KOOK_BILIBILI_UPLOAD", False)
         )
         self._custom_commands: list[dict] = load_custom_commands()
         self.custom_command_var = tk.StringVar()
@@ -1265,6 +1268,12 @@ class KookBotSettingsApp:
             variable=self.music_enabled_var,
             style="Card.TCheckbutton",
         ).pack(anchor="w")
+        ttk.Checkbutton(
+            inner,
+            text="B站视频自动转存到 KOOK（关闭 = 只发 B站链接，由用户打开播放/下载）",
+            variable=self.bilibili_upload_var,
+            style="Card.TCheckbutton",
+        ).pack(anchor="w", pady=(6, 0))
 
         settings_row = tk.Frame(inner, bg=CARD)
         settings_row.pack(fill="x", pady=(10, 0))
@@ -2719,6 +2728,7 @@ class KookBotSettingsApp:
             "KOOK_MUSIC_VOLUME": volume,
             "KOOK_MUSIC_IDLE_LEAVE": idle_leave,
             "KOOK_MUSIC_MAX_QUEUE": max_queue,
+            "KOOK_BILIBILI_UPLOAD": "true" if self.bilibili_upload_var.get() else "false",
             "KOOK_ADMIN_IDS": self.admin_ids_var.get().strip(),
             "KOOK_MENU_TITLE": self.menu_title_var.get().strip() or "KookBot",
             "KOOK_AUTO_ACCEPT_FRIENDS": "true" if self.friend_auto_accept_var.get() else "false",

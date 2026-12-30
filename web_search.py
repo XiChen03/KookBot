@@ -279,6 +279,42 @@ async def resolve_bilibili_video(bvid: str) -> BiliVideo:
     )
 
 
+async def fetch_bilibili_info(bvid: str) -> BiliVideo:
+    """Fetch title/cover/page link without resolving or downloading media."""
+
+    bvid = (bvid or "").strip()
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
+        raise WebSearchError("B站视频需要 BV 号")
+    headers = {"User-Agent": UA, "Referer": "https://www.bilibili.com/"}
+    async with aiohttp.ClientSession(headers=headers) as session:
+        async with session.get(
+            "https://api.bilibili.com/x/frontend/finger/spi"
+        ) as response:
+            spi = await response.json()
+        finger = spi.get("data") or {}
+        if finger.get("b_3"):
+            session.cookie_jar.update_cookies({"buvid3": finger["b_3"]})
+        if finger.get("b_4"):
+            session.cookie_jar.update_cookies({"buvid4": finger["b_4"]})
+        img_key, sub_key = await _bili_wbi_keys(session)
+        async with session.get(
+            "https://api.bilibili.com/x/web-interface/view",
+            params=_wbi_sign({"bvid": bvid}, img_key, sub_key),
+        ) as response:
+            view = await response.json()
+    if not isinstance(view, dict) or view.get("code") != 0:
+        message = view.get("message") if isinstance(view, dict) else "解析失败"
+        raise WebSearchError(f"B站视频解析失败：{message}")
+    info = view.get("data") or {}
+    return BiliVideo(
+        bvid=bvid,
+        title=str(info.get("title") or bvid),
+        url=f"https://www.bilibili.com/video/{bvid}",
+        owner=str((info.get("owner") or {}).get("name") or ""),
+        cover=str(info.get("pic") or ""),
+    )
+
+
 async def download_bilibili_video(
     video: BiliVideo,
     destination: Path,
