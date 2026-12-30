@@ -20,6 +20,7 @@ class WebSearchTests(unittest.TestCase):
             has_more=True,
             session_id="sid",
         )
+        self.assertIsInstance(card, list)
         text = str(card)
         self.assertIn("B站搜索", text)
         self.assertIn("第 2 / 334 页", text)
