@@ -165,6 +165,7 @@ async def _activity_loop(
     next_due = 0.0
     unset = object()
     last_candidate: object = unset
+    first_sync_done = False
     while not stop_event.is_set():
         enabled = env_bool("KOOK_ACTIVITY_ENABLED", True)
         interval = env_int("KOOK_ACTIVITY_INTERVAL", 600, 60, 86400)
@@ -259,7 +260,13 @@ async def _activity_loop(
                         target_id,
                         source,
                     )
-                    next_due = now + interval
+                    if not first_sync_done:
+                        first_sync_done = True
+                        # The bot may still be connecting at startup. Re-apply
+                        # once after it is online so KOOK does not miss it.
+                        next_due = now + min(10.0, float(interval))
+                    else:
+                        next_due = now + interval
         await asyncio.sleep(1)
 
 
