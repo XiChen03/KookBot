@@ -258,7 +258,7 @@ def web_search_card(
         )
     if buttons:
         modules.append(_buttons(*buttons))
-    return _card("primary", modules)
+    return [_card("primary", modules)]
 
 
 def video_card(url: str, title: str = "视频") -> List[Dict[str, Any]]:
