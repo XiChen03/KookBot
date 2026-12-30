@@ -843,7 +843,7 @@ class MusicManager:
         )
 
     async def _notify_idle_leave(self) -> None:
-        await self._notify("⏸ 语音频道只剩机器人，已自动离开。")
+        await self._notify("⏸ 语音频道只有我自己了，已退出。")
 
     def _channel_has_human(self, users: List[Dict[str, Any]]) -> bool:
         return any(
