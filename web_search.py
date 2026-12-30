@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import html
+import contextlib
 import re
 import time
 import urllib.parse
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -145,37 +145,78 @@ async def search_bing(
     query: str, page: int = 1, page_size: int = 3
 ) -> WebSearchPage:
     page = max(1, int(page))
-    first = (page - 1) * page_size + 1
-    async with aiohttp.ClientSession(
-        headers={"User-Agent": UA}
-    ) as session:
-        async with session.get(
-            "https://www.bing.com/search",
-            params={
-                "format": "rss",
-                "q": query,
-                "first": first,
-            },
-        ) as response:
-            text = await response.text()
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
-        raise WebSearchError("Bing 返回格式异常") from exc
-    items = root.findall(".//item")
+    page_size = max(1, int(page_size))
+    global_start = (page - 1) * page_size
+    block_start = (global_start // 10) * 10
     results: List[WebResult] = []
-    for item in items[:page_size]:
-        title = _strip_tags(item.findtext("title"))
-        link = str(item.findtext("link") or "")
-        snippet = _strip_tags(item.findtext("description"))
-        host = urllib.parse.urlparse(link).netloc
-        results.append(WebResult(title or "（无标题）", link, snippet, host))
+    total_count: Optional[int] = None
+    block = block_start
+    async with aiohttp.ClientSession(
+        headers={"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"}
+    ) as session:
+        while len(results) < page_size:
+            async with session.get(
+                "https://www.bing.com/search",
+                params={
+                    "q": query,
+                    "first": block + 1,
+                    "setlang": "zh-CN",
+                    "cc": "CN",
+                },
+            ) as response:
+                html_text = await response.text()
+            parsed, count = _parse_bing_html(html_text)
+            if count:
+                total_count = count
+            if not parsed:
+                break
+            offset = max(0, global_start - block)
+            chunk = parsed[offset : offset + (page_size - len(results))]
+            results.extend(chunk)
+            if len(parsed) < 10:
+                break
+            block += 10
+    has_more = (
+        total_count is not None
+        and global_start + len(results) < total_count
+    ) or (total_count is None and len(results) >= page_size)
+    total_pages = (
+        (total_count + page_size - 1) // page_size
+        if total_count
+        else None
+    )
     return WebSearchPage(
         results=results,
         page=page,
-        total_pages=None,
-        has_more=len(items) > page_size,
+        total_pages=total_pages,
+        has_more=bool(has_more),
     )
+
+
+def _parse_bing_html(text: str) -> tuple[List[WebResult], Optional[int]]:
+    count: Optional[int] = None
+    match = re.search(r"([\d,]+)\s*条结果", text or "")
+    if match:
+        with contextlib.suppress(ValueError):
+            count = int(match.group(1).replace(",", ""))
+    parts = re.split(r'(?=<li class="b_algo")', text or "")[1:]
+    results: List[WebResult] = []
+    for part in parts:
+        h2 = re.search(r"<h2[^>]*>(.*?)</h2>", part, re.S)
+        if not h2:
+            continue
+        link_match = re.search(r'<a[^>]+href="([^"]+)"', h2.group(1), re.S)
+        if not link_match:
+            continue
+        link = html.unescape(link_match.group(1))
+        title = _strip_tags(h2.group(1)) or "（无标题）"
+        snippet_match = re.search(r"<p[^>]*>(.*?)</p>", part, re.S)
+        snippet = (
+            _strip_tags(snippet_match.group(1)) if snippet_match else ""
+        )
+        host = urllib.parse.urlparse(link).netloc
+        results.append(WebResult(title, link, snippet, host))
+    return results, count
 
 
 def extract_bvid(text: str) -> Optional[str]:
