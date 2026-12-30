@@ -18,6 +18,7 @@ from app_config import env_bool, env_list, env_str, update_env_file
 from cards import (
     admin_card,
     bili_link_card,
+    delta_password_card,
     help_card,
     queue_card,
     search_card,
@@ -27,6 +28,11 @@ from cards import (
     web_search_card,
 )
 from custom_commands import load_custom_commands
+from delta_password import (
+    DeltaPasswordError,
+    DeltaPasswordService,
+    normalize_map_name,
+)
 from kook_rest import KookAPIError, KookREST
 from music_manager import MusicCommandError, MusicManager
 from web_page import fetch_web_page
@@ -179,6 +185,7 @@ class BotFeatures:
         self._name_cache: Dict[str, str] = {}
         self._name_cache_at = 0.0
         self._web_sessions: Dict[str, Dict[str, Any]] = {}
+        self.delta_passwords = DeltaPasswordService()
 
     # ----------------------------------------------------------- permissions
 
@@ -504,6 +511,11 @@ class BotFeatures:
             await self._do_web_search(
                 "bing", content[2:].lstrip(" ：:"), channel_id
             )
+            return
+        if lower.startswith(
+            ("今日密码", "三角洲密码", "三角洲今日密码", "三角洲 今日密码")
+        ):
+            await self._do_delta_password(channel_id, content)
             return
         custom_reply = self._custom_command_reply(content)
         if custom_reply is not None:
@@ -1068,6 +1080,61 @@ class BotFeatures:
         except Exception as exc:
             logger.warning("load custom commands failed: %s", exc)
         return None
+
+    async def _do_delta_password(
+        self, channel_id: str, content: str
+    ) -> None:
+        prefix = next(
+            (
+                item
+                for item in (
+                    "三角洲 今日密码",
+                    "三角洲今日密码",
+                    "三角洲密码",
+                    "今日密码",
+                )
+                if content.startswith(item)
+            ),
+            "",
+        )
+        if not prefix:
+            return
+        arg = content[len(prefix) :].strip(" ：:　")
+        parts = [part for part in arg.replace("　", " ").split() if part]
+        force = any(part in {"刷新", "更新"} for part in parts)
+        show_locations = any(part in {"位置", "地点"} for part in parts)
+        map_parts = [
+            part
+            for part in parts
+            if part not in {"刷新", "更新", "位置", "地点"}
+        ]
+        map_query = " ".join(map_parts)
+        try:
+            data = await self.delta_passwords.today(
+                force=force, include_locations=show_locations
+            )
+        except DeltaPasswordError as exc:
+            await self.reply(channel_id, f"❌ {exc}")
+            return
+        entries = data.entries
+        if map_query:
+            wanted = normalize_map_name(map_query)
+            entries = [
+                entry for entry in entries if entry.map_name == wanted
+            ]
+            if not entries:
+                await self.reply(
+                    channel_id,
+                    f"没有找到地图“{map_query}”。可用：零号大坝 / 长弓溪谷 / "
+                    "巴克什 / 航天基地 / 潮汐监狱 / AZ3",
+                )
+                return
+        await self.reply_card(
+            channel_id,
+            delta_password_card(
+                data, entries, show_locations=show_locations
+            ),
+        )
 
     async def _pick_search(
         self,

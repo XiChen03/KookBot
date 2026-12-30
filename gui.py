@@ -56,7 +56,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.17.3"
+APP_VERSION = "2.18.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -1922,7 +1922,9 @@ class KookBotSettingsApp:
             bg=CARD,
             fg=MUTED,
             font=self.font_small,
-        ).pack(anchor="w", pady=(4, 12))
+            wraplength=820,
+            justify="left",
+        ).pack(anchor="w", fill="x", pady=(4, 12))
         body = tk.Frame(inner, bg=CARD)
         body.pack(fill="both", expand=True)
         body.grid_columnconfigure(0, weight=1)
@@ -1956,8 +1958,12 @@ class KookBotSettingsApp:
         )
         self.custom_tree.heading("command", text="指令")
         self.custom_tree.heading("reply", text="回复预览")
-        self.custom_tree.column("command", width=140, anchor="w")
-        self.custom_tree.column("reply", width=300, anchor="w")
+        self.custom_tree.column(
+            "command", width=110, minwidth=80, anchor="w", stretch=False
+        )
+        self.custom_tree.column(
+            "reply", width=250, minwidth=150, anchor="w", stretch=True
+        )
         self.custom_tree.pack(side="left", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(
             tree_frame, orient="vertical", command=self.custom_tree.yview

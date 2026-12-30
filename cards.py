@@ -107,6 +107,12 @@ def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
             "`B站视频 BV号/链接` 解析并发送 B站视频"
         ),
         _section(
+            "**三角洲行动**\n"
+            "`今日密码` 查看今日全部地图密码\n"
+            "`今日密码 零号大坝` 查看指定地图\n"
+            "`今日密码 位置` 显示密码房位置；`今日密码 刷新` 强制刷新"
+        ),
+        _section(
             "**自定义指令**\n"
             "在设置页「自定义」里添加指令和回复，发送相同文字即可触发。"
         ),
@@ -325,6 +331,36 @@ def bili_link_card(video: Any) -> List[Dict[str, Any]]:
             }
         )
     modules.append(_buttons(_link_button("在 B站打开", url)))
+    return [_card("primary", modules)]
+
+
+def delta_password_card(
+    data: Any,
+    entries: Sequence[Any],
+    *,
+    show_locations: bool = False,
+) -> List[Dict[str, Any]]:
+    lines: List[str] = []
+    for entry in entries:
+        line = f"**{getattr(entry, 'map_name', '')}**：`{getattr(entry, 'password', '')}`"
+        location = str(getattr(entry, "location", "") or "")
+        if show_locations and location:
+            line += f"\n{location[:500]}"
+        lines.append(line)
+    modules: List[Dict[str, Any]] = [
+        _header("🎯 三角洲行动 · 今日密码"),
+        _context(f"日期：{getattr(data, 'date', '')}"),
+    ]
+    if getattr(data, "stale", False):
+        modules.append(_context("今日数据源尚未更新，当前显示的是缓存数据。"))
+    modules.append(_section("\n\n".join(lines) or "暂无数据"))
+    modules.append(
+        _context(
+            f"更新时间：{getattr(data, 'updated_at', '')} · "
+            f"来源：{getattr(data, 'source', '')}"
+        )
+    )
+    modules.append(_context("第三方数据，仅供参考，最终以游戏内为准。"))
     return [_card("primary", modules)]
 
 
