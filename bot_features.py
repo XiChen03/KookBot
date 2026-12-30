@@ -6,7 +6,9 @@ import json
 import logging
 import re
 import secrets
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import parse_qs, urlparse
 
@@ -19,12 +21,21 @@ from cards import (
     queue_card,
     search_card,
     status_card,
+    video_card,
+    web_page_card,
     web_search_card,
 )
 from custom_commands import load_custom_commands
 from kook_rest import KookAPIError, KookREST
 from music_manager import MusicCommandError, MusicManager
-from web_search import search_bilibili, search_bing
+from web_page import fetch_web_page
+from web_search import (
+    download_bilibili_video,
+    resolve_bvid_text,
+    resolve_bilibili_video,
+    search_bilibili,
+    search_bing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -473,6 +484,15 @@ class BotFeatures:
             source, query = parse_music_request(content, "点歌")
             await self._do_point(guild_id, channel_id, user_id, user_name, source, query)
             return
+        if lower.startswith("b站视频"):
+            await self._do_bili_video(channel_id, content[4:])
+            return
+        if lower.startswith("视频"):
+            await self._do_video(channel_id, content[2:])
+            return
+        if lower.startswith("网页"):
+            await self._do_web_page(channel_id, content[2:])
+            return
         if lower.startswith("b站"):
             await self._do_web_search(
                 "bilibili", content[2:].lstrip(" ：:"), channel_id
@@ -913,6 +933,84 @@ class BotFeatures:
                 session_id=sid,
             ),
         )
+
+    async def _do_web_page(self, channel_id: str, text: str) -> None:
+        match = re.search(r"https?://\S+", text or "")
+        if not match:
+            await self.reply(channel_id, "用法：`网页 <http/https 链接>`")
+            return
+        try:
+            page = await fetch_web_page(match.group(0))
+        except Exception as exc:
+            logger.warning("fetch web page failed: %s", exc)
+            await self.reply(channel_id, f"❌ 打开网页失败：{exc}")
+            return
+        if not await self.reply_card(channel_id, web_page_card(page)):
+            await self.reply(channel_id, f"🌐 [{page.title}]({page.url})")
+
+    async def _do_video(self, channel_id: str, text: str) -> None:
+        match = re.search(r"https?://\S+", text or "")
+        if not match:
+            await self.reply(channel_id, "用法：`视频 <视频直链>`")
+            return
+        url = match.group(0)
+        if not url.lower().startswith(("http://", "https://")):
+            await self.reply(channel_id, "用法：`视频 <视频直链>`")
+            return
+        title = urlparse(url).path.rsplit("/", 1)[-1] or "视频"
+        if not await self.reply_card(channel_id, video_card(url, title)):
+            await self.reply(channel_id, f"❌ 视频发送失败，可尝试直接打开：{url}")
+
+    async def _do_bili_video(self, channel_id: str, text: str) -> None:
+        bvid = await resolve_bvid_text(text or "")
+        if not bvid:
+            await self.reply(
+                channel_id,
+                "用法：`B站视频 BV号` 或 `B站视频 https://www.bilibili.com/video/BV...`",
+            )
+            return
+        try:
+            video = await resolve_bilibili_video(bvid)
+        except Exception as exc:
+            logger.warning("resolve bilibili video failed: %s", exc)
+            await self.reply(channel_id, f"❌ 解析 B站视频失败：{exc}")
+            return
+        owner = f"\nUP主：{video.owner}" if video.owner else ""
+        await self.reply(
+            channel_id,
+            f"🎬 **{video.title}**{owner}\n📥 正在转存视频，请稍等…",
+        )
+        temp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".mp4", delete=False
+            ) as tmp:
+                temp_path = Path(tmp.name)
+            await download_bilibili_video(video, temp_path)
+            asset_url = await self.rest.upload_asset(temp_path)
+            sent = await self.reply_card(
+                channel_id, video_card(asset_url, video.title)
+            )
+            if not sent:
+                await self.reply(
+                    channel_id,
+                    f"❌ 视频发送失败，可尝试直接打开："
+                    f"https://www.bilibili.com/video/{video.bvid}",
+                )
+        except Exception as exc:
+            logger.warning("bilibili download/upload failed: %s", exc)
+            sent = await self.reply_card(
+                channel_id, video_card(video.url, video.title)
+            )
+            if not sent:
+                await self.reply(
+                    channel_id,
+                    f"❌ 视频转存失败，可尝试直接打开："
+                    f"https://www.bilibili.com/video/{video.bvid}",
+                )
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     async def _pick_web_page(
         self, sid: str, page: int, channel_id: str

@@ -1,7 +1,8 @@
 import unittest
 
-from cards import web_search_card
-from web_search import WebResult, _strip_tags
+from cards import video_card, web_page_card, web_search_card
+from web_page import WebPageInfo
+from web_search import WebResult, _strip_tags, extract_bvid
 
 
 class WebSearchTests(unittest.TestCase):
@@ -24,3 +25,29 @@ class WebSearchTests(unittest.TestCase):
         self.assertIn("第 2 / 334 页", text)
         self.assertIn("web:page:sid:3", text)
         self.assertIn("web:page:sid:1", text)
+
+    def test_bvid_extraction(self):
+        self.assertEqual(
+            extract_bvid("看看 https://www.bilibili.com/video/BV1482CzvEVM?p=1"),
+            "BV1482CzvEVM",
+        )
+        self.assertEqual(extract_bvid("BV1482CzvEVM"), "BV1482CzvEVM")
+        self.assertIsNone(extract_bvid("没有视频号"))
+
+    def test_video_and_web_page_cards(self):
+        video = str(video_card("https://example.com/a.mp4", "测试视频"))
+        self.assertIn("'type': 'video'", video)
+        self.assertIn("https://example.com/a.mp4", video)
+        page = web_page_card(
+            WebPageInfo(
+                url="https://example.com",
+                title="示例",
+                description="简介",
+                image="https://example.com/a.jpg",
+                site="example.com",
+            )
+        )
+        page_text = str(page)
+        self.assertIn("网页预览", page_text)
+        self.assertIn("click': 'link'", page_text)
+        self.assertIn("https://example.com", page_text)

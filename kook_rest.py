@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import aiohttp
@@ -381,6 +382,44 @@ class KookREST:
             "message/update",
             json_body={"msg_id": msg_id, "content": content},
         )
+
+    async def upload_asset(
+        self, path: Path, content_type: str = "video/mp4"
+    ) -> str:
+        """Upload a video/file to KOOK and return its asset URL."""
+
+        await self.open()
+        form = aiohttp.FormData()
+        with path.open("rb") as handle:
+            form.add_field(
+                "file",
+                handle,
+                filename=path.name,
+                content_type=content_type,
+            )
+            timeout = aiohttp.ClientTimeout(total=300)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    f"{self.base_url}/asset/create",
+                    data=form,
+                    headers={"Authorization": f"Bot {self.token}"},
+                ) as response:
+                    raw = await response.text()
+                    status = response.status
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise KookAPIError(f"KOOK 媒体上传返回异常（HTTP {status}）") from exc
+        if not isinstance(payload, dict) or status >= 400:
+            raise KookAPIError(
+                f"KOOK 媒体上传失败：{payload.get('message') if isinstance(payload, dict) else status}"
+            )
+        if payload.get("code") not in (0, None):
+            raise KookAPIError(f"KOOK 媒体上传失败：{payload.get('message')}")
+        url = str((payload.get("data") or {}).get("url") or "")
+        if not url:
+            raise KookAPIError("KOOK 媒体上传没有返回 URL")
+        return url
 
     async def delete_message(self, msg_id: str) -> None:
         await self._request(

@@ -54,6 +54,16 @@ def _buttons(*buttons: Dict[str, Any]) -> Dict[str, Any]:
     return {"type": "action-group", "elements": list(buttons[:4])}
 
 
+def _link_button(text: str, url: str, theme: str = "primary") -> Dict[str, Any]:
+    return {
+        "type": "button",
+        "theme": theme,
+        "value": url,
+        "click": "link",
+        "text": {"type": "plain-text", "content": text[:30]},
+    }
+
+
 def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
     menu_title = env_str("KOOK_MENU_TITLE", "KookBot") or "KookBot"
     loop_label = {
@@ -89,6 +99,12 @@ def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
             "**网页搜索**\n"
             "`B站 关键词` 搜索 B站视频，每页 3 条，可翻页\n"
             "`搜索 关键词` 使用 Bing 搜索，每页 3 条，可翻页"
+        ),
+        _section(
+            "**网页与视频**\n"
+            "`网页 链接` 显示网页标题、摘要、封面和打开按钮\n"
+            "`视频 直链` 在 KOOK 里播放视频直链\n"
+            "`B站视频 BV号/链接` 解析并发送 B站视频"
         ),
         _section(
             "**自定义指令**\n"
@@ -243,6 +259,48 @@ def web_search_card(
     if buttons:
         modules.append(_buttons(*buttons))
     return _card("primary", modules)
+
+
+def video_card(url: str, title: str = "视频") -> List[Dict[str, Any]]:
+    return [
+        _card(
+            "primary",
+            [
+                {
+                    "type": "video",
+                    "src": url,
+                    "title": (title or "视频")[:120],
+                }
+            ],
+        )
+    ]
+
+
+def web_page_card(page: Any) -> List[Dict[str, Any]]:
+    url = str(getattr(page, "url", "") or "")
+    title = str(getattr(page, "title", "") or "网页").replace("[", "［").replace("]", "］")
+    description = str(getattr(page, "description", "") or "")
+    image = str(getattr(page, "image", "") or "")
+    site = str(getattr(page, "site", "") or "")
+    text = f"**[{title}]({url})**"
+    if description:
+        text += f"\n{description[:900]}"
+    modules: List[Dict[str, Any]] = [
+        _header(f"🌐 网页预览 · {site}"[:100]),
+        _section(text),
+    ]
+    image_path = image.lower().split("?", 1)[0]
+    if image and not image_path.endswith((".webp", ".svg", ".avif")):
+        modules.append(
+            {
+                "type": "image-group",
+                "elements": [{"type": "image", "src": image}],
+            }
+        )
+    if site:
+        modules.append(_context(site))
+    modules.append(_buttons(_link_button("打开网页", url)))
+    return [_card("primary", modules)]
 
 
 def admin_card(*, is_admin: bool, admins: Sequence[str]) -> List[Dict[str, Any]]:

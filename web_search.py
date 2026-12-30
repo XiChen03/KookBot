@@ -9,6 +9,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Optional
 
 import aiohttp
@@ -43,6 +44,15 @@ class WebSearchPage:
     page: int
     total_pages: Optional[int] = None
     has_more: bool = False
+
+
+@dataclass
+class BiliVideo:
+    bvid: str
+    title: str
+    url: str
+    owner: str = ""
+    cover: str = ""
 
 
 def _strip_tags(text: object) -> str:
@@ -166,3 +176,136 @@ async def search_bing(
         total_pages=None,
         has_more=len(items) > page_size,
     )
+
+
+def extract_bvid(text: str) -> Optional[str]:
+    match = re.search(r"BV[0-9A-Za-z]{10}", text or "")
+    return match.group(0) if match else None
+
+
+async def resolve_bvid_text(text: str) -> Optional[str]:
+    """Extract BV from text, resolving b23.tv short links when needed."""
+
+    bvid = extract_bvid(text or "")
+    if bvid:
+        return bvid
+    match = re.search(r"https?://\S+", text or "")
+    if not match:
+        return None
+    url = match.group(0)
+    if "b23.tv" not in urllib.parse.urlparse(url).netloc.lower():
+        return None
+    try:
+        async with aiohttp.ClientSession(
+            headers={"User-Agent": UA}
+        ) as session:
+            async with session.get(url, allow_redirects=True) as response:
+                final_url = str(response.url)
+    except aiohttp.ClientError:
+        return None
+    return extract_bvid(final_url)
+
+
+async def _bili_wbi_keys(session: aiohttp.ClientSession) -> tuple[str, str]:
+    async with session.get(
+        "https://api.bilibili.com/x/web-interface/nav"
+    ) as response:
+        nav = await response.json()
+    wbi = (nav.get("data") or {}).get("wbi_img") or {}
+    img_key = str(wbi.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+    sub_key = str(wbi.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+    if not img_key or not sub_key:
+        raise WebSearchError("B站视频解析初始化失败")
+    return img_key, sub_key
+
+
+async def resolve_bilibili_video(bvid: str) -> BiliVideo:
+    bvid = (bvid or "").strip()
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
+        raise WebSearchError("B站视频需要 BV 号")
+    headers = {"User-Agent": UA, "Referer": "https://www.bilibili.com/"}
+    async with aiohttp.ClientSession(headers=headers) as session:
+        async with session.get(
+            "https://api.bilibili.com/x/frontend/finger/spi"
+        ) as response:
+            spi = await response.json()
+        finger = spi.get("data") or {}
+        if finger.get("b_3"):
+            session.cookie_jar.update_cookies({"buvid3": finger["b_3"]})
+        if finger.get("b_4"):
+            session.cookie_jar.update_cookies({"buvid4": finger["b_4"]})
+        img_key, sub_key = await _bili_wbi_keys(session)
+        async with session.get(
+            "https://api.bilibili.com/x/web-interface/view",
+            params=_wbi_sign({"bvid": bvid}, img_key, sub_key),
+        ) as response:
+            view = await response.json()
+        if not isinstance(view, dict) or view.get("code") != 0:
+            message = view.get("message") if isinstance(view, dict) else "解析失败"
+            raise WebSearchError(f"B站视频解析失败：{message}")
+        info = view.get("data") or {}
+        cid = info.get("cid")
+        if not cid:
+            raise WebSearchError("B站视频缺少 cid")
+        async with session.get(
+            "https://api.bilibili.com/x/player/playurl",
+            params=_wbi_sign(
+                {
+                    "bvid": bvid,
+                    "cid": cid,
+                    "qn": 64,
+                    "fnval": 0,
+                    "fnver": 0,
+                    "fourk": 1,
+                },
+                img_key,
+                sub_key,
+            ),
+        ) as response:
+            play = await response.json()
+    if not isinstance(play, dict) or play.get("code") != 0:
+        message = play.get("message") if isinstance(play, dict) else "解析失败"
+        raise WebSearchError(f"B站播放地址解析失败：{message}")
+    durl = (play.get("data") or {}).get("durl") or []
+    video_url = str((durl[0] if durl else {}).get("url") or "")
+    if not video_url:
+        raise WebSearchError("没有拿到 B站视频直链（可能是会员/付费视频）")
+    return BiliVideo(
+        bvid=bvid,
+        title=str(info.get("title") or bvid),
+        url=video_url,
+        owner=str((info.get("owner") or {}).get("name") or ""),
+        cover=str(info.get("pic") or ""),
+    )
+
+
+async def download_bilibili_video(
+    video: BiliVideo,
+    destination: Path,
+    max_bytes: int = 300 * 1024 * 1024,
+) -> Path:
+    """Download a Bilibili durl with the Referer header KOOK cannot set."""
+
+    headers = {
+        "User-Agent": UA,
+        "Referer": "https://www.bilibili.com/",
+    }
+    try:
+        async with aiohttp.ClientSession(headers=headers) as session:
+            async with session.get(video.url) as response:
+                if response.status >= 400:
+                    raise WebSearchError(f"B站视频下载失败（HTTP {response.status}）")
+                length = int(response.headers.get("Content-Length") or 0)
+                if length and length > max_bytes:
+                    raise WebSearchError("B站视频太大，无法转存")
+                written = 0
+                with destination.open("wb") as handle:
+                    async for chunk in response.content.iter_chunked(256 * 1024):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise WebSearchError("B站视频太大，无法转存")
+                        handle.write(chunk)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    return destination
