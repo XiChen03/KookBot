@@ -84,6 +84,16 @@ def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
             "`状态`  `管理`\n"
             "管理菜单只对服务器主/管理员开放。"
         ),
+        _divider(),
+        _section(
+            "**网页搜索**\n"
+            "`B站 关键词` 搜索 B站视频，每页 3 条，可翻页\n"
+            "`搜索 关键词` 使用 Bing 搜索，每页 3 条，可翻页"
+        ),
+        _section(
+            "**自定义指令**\n"
+            "在设置页「自定义」里添加指令和回复，发送相同文字即可触发。"
+        ),
         _context("先进入一个语音频道，点歌时机器人会自动加入。"),
         _buttons(
             _button("当前队列", "menu:queue"),
@@ -185,6 +195,54 @@ def search_card(
         )
     )
     return [_card("primary", modules)]
+
+
+def web_search_card(
+    *,
+    kind: str,
+    query: str,
+    page: int,
+    total_pages: Optional[int],
+    results: Sequence[Any],
+    has_more: bool,
+    session_id: str,
+) -> List[Dict[str, Any]]:
+    label = "B站" if kind == "bilibili" else "Bing"
+    page_text = (
+        f"第 {page} / {total_pages} 页"
+        if total_pages
+        else f"第 {page} 页"
+    )
+    modules: List[Dict[str, Any]] = [
+        _header(f"🔎 {label}搜索"),
+        _context(f"关键词：{query} · {page_text}"),
+    ]
+    if not results:
+        modules.append(_section("没有搜到结果，换个关键词试试。"))
+    for index, result in enumerate(results, 1):
+        title = str(getattr(result, "title", "") or "（无标题）")
+        title = title.replace("[", "［").replace("]", "］")
+        url = str(getattr(result, "url", "") or "")
+        meta = str(getattr(result, "meta", "") or "")
+        snippet = str(getattr(result, "snippet", "") or "")
+        text = f"**{index}. [{title}]({url})**"
+        if meta:
+            text += f"\n{meta}"
+        if snippet:
+            text += f"\n{snippet[:200]}"
+        modules.append(_section(text))
+    buttons: List[Dict[str, Any]] = []
+    if page > 1:
+        buttons.append(
+            _button("上一页", f"web:page:{session_id}:{page - 1}", "secondary")
+        )
+    if has_more or (total_pages and page < total_pages):
+        buttons.append(
+            _button("下一页", f"web:page:{session_id}:{page + 1}", "primary")
+        )
+    if buttons:
+        modules.append(_buttons(*buttons))
+    return _card("primary", modules)
 
 
 def admin_card(*, is_admin: bool, admins: Sequence[str]) -> List[Dict[str, Any]]:

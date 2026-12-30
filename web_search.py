@@ -1,0 +1,168 @@
+"""Bilibili and Bing web search helpers (3 results per page)."""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import re
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from typing import List, Optional
+
+import aiohttp
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+MIXIN_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+    27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+    37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+    22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+]
+
+
+class WebSearchError(RuntimeError):
+    pass
+
+
+@dataclass
+class WebResult:
+    title: str
+    url: str
+    snippet: str = ""
+    meta: str = ""
+
+
+@dataclass
+class WebSearchPage:
+    results: List[WebResult]
+    page: int
+    total_pages: Optional[int] = None
+    has_more: bool = False
+
+
+def _strip_tags(text: object) -> str:
+    value = re.sub(r"<[^>]+>", "", str(text or ""))
+    return html.unescape(value).strip()
+
+
+def _wbi_sign(params: dict, img_key: str, sub_key: str) -> dict:
+    orig = img_key + sub_key
+    mixin_key = "".join(orig[index] for index in MIXIN_TAB)[:32]
+    filtered = {
+        key: "".join(ch for ch in str(value) if ch not in "!'()*")
+        for key, value in params.items()
+    }
+    filtered["wts"] = str(int(time.time()))
+    query = urllib.parse.urlencode(sorted(filtered.items()))
+    filtered["w_rid"] = hashlib.md5((query + mixin_key).encode()).hexdigest()
+    return filtered
+
+
+async def search_bilibili(
+    query: str, page: int = 1, page_size: int = 3
+) -> WebSearchPage:
+    page = max(1, int(page))
+    headers = {"User-Agent": UA, "Referer": "https://search.bilibili.com/"}
+    async with aiohttp.ClientSession(headers=headers) as session:
+        async with session.get(
+            "https://api.bilibili.com/x/web-interface/nav"
+        ) as response:
+            nav = await response.json()
+        wbi = (nav.get("data") or {}).get("wbi_img") or {}
+        img_key = str(wbi.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        sub_key = str(wbi.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        if not img_key or not sub_key:
+            raise WebSearchError("B站搜索初始化失败")
+        params = _wbi_sign(
+            {
+                "search_type": "video",
+                "keyword": query,
+                "page": page,
+                "page_size": page_size,
+            },
+            img_key,
+            sub_key,
+        )
+        async with session.get(
+            "https://api.bilibili.com/x/web-interface/wbi/search/type",
+            params=params,
+        ) as response:
+            data = await response.json()
+    if not isinstance(data, dict) or data.get("code") != 0:
+        message = data.get("message") if isinstance(data, dict) else "B站搜索失败"
+        raise WebSearchError(f"B站搜索失败：{message}")
+    body = data.get("data") or {}
+    total_pages = int(body.get("numPages") or 0) or None
+    results: List[WebResult] = []
+    for item in (body.get("result") or [])[:page_size]:
+        if not isinstance(item, dict):
+            continue
+        bvid = str(item.get("bvid") or "")
+        url = (
+            f"https://www.bilibili.com/video/{bvid}"
+            if bvid
+            else str(item.get("arcurl") or "")
+        )
+        text = _strip_tags(item.get("title"))
+        description = _strip_tags(item.get("description"))
+        if description == "-":
+            description = ""
+        meta = " · ".join(
+            part
+            for part in (
+                str(item.get("author") or ""),
+                f"{item.get('duration')}" if item.get("duration") else "",
+                f"{item.get('play')} 播放" if item.get("play") is not None else "",
+            )
+            if part
+        )
+        results.append(WebResult(text or "（无标题）", url, description, meta))
+    return WebSearchPage(
+        results=results,
+        page=page,
+        total_pages=total_pages,
+        has_more=bool(total_pages and page < total_pages)
+        or (not total_pages and len(results) >= page_size),
+    )
+
+
+async def search_bing(
+    query: str, page: int = 1, page_size: int = 3
+) -> WebSearchPage:
+    page = max(1, int(page))
+    first = (page - 1) * page_size + 1
+    async with aiohttp.ClientSession(
+        headers={"User-Agent": UA}
+    ) as session:
+        async with session.get(
+            "https://www.bing.com/search",
+            params={
+                "format": "rss",
+                "q": query,
+                "first": first,
+            },
+        ) as response:
+            text = await response.text()
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise WebSearchError("Bing 返回格式异常") from exc
+    items = root.findall(".//item")
+    results: List[WebResult] = []
+    for item in items[:page_size]:
+        title = _strip_tags(item.findtext("title"))
+        link = str(item.findtext("link") or "")
+        snippet = _strip_tags(item.findtext("description"))
+        host = urllib.parse.urlparse(link).netloc
+        results.append(WebResult(title or "（无标题）", link, snippet, host))
+    return WebSearchPage(
+        results=results,
+        page=page,
+        total_pages=None,
+        has_more=len(items) > page_size,
+    )

@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
+from typing import Any
 import tkinter as tk
 
 from app_config import (
@@ -29,6 +30,7 @@ from app_config import (
     update_env_file,
 )
 from app_logging import setup_logging, worker_log_path
+from custom_commands import load_custom_commands, save_custom_commands
 from game_schedule import (
     format_time,
     load_game_schedule,
@@ -54,7 +56,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.14.0"
+APP_VERSION = "2.15.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -191,6 +193,13 @@ class KookBotSettingsApp:
         self.music_max_queue_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_MAX_QUEUE", 30, 1, 100))
         )
+        self._custom_commands: list[dict] = load_custom_commands()
+        self.custom_command_var = tk.StringVar()
+        self.custom_command_status_var = tk.StringVar(
+            value="发送与“指令”完全相同的文字，机器人回复这里的内容。"
+        )
+        self.custom_reply_text: tk.Text | None = None
+        self.custom_tree: ttk.Treeview | None = None
         self.admin_ids_var = tk.StringVar(value=env_str("KOOK_ADMIN_IDS"))
         self._admin_saved = self.admin_ids_var.get().strip()
         self.start_minimized_var = tk.BooleanVar(
@@ -277,12 +286,14 @@ class KookBotSettingsApp:
         self.overview_tab = tk.Frame(self.notebook, bg=BG)
         self.game_tab = tk.Frame(self.notebook, bg=BG)
         self.music_tab = tk.Frame(self.notebook, bg=BG)
+        self.custom_tab = tk.Frame(self.notebook, bg=BG)
         self.system_tab = tk.Frame(self.notebook, bg=BG)
         self.connection_tab = tk.Frame(self.notebook, bg=BG)
         self.log_tab = tk.Frame(self.notebook, bg=BG)
         self.notebook.add(self.overview_tab, text="总览")
         self.notebook.add(self.game_tab, text="游戏")
         self.notebook.add(self.music_tab, text="点歌")
+        self.notebook.add(self.custom_tab, text="自定义")
         self.notebook.add(self.system_tab, text="系统")
         self.notebook.add(self.connection_tab, text="连接")
         self.notebook.add(self.log_tab, text="日志")
@@ -291,6 +302,7 @@ class KookBotSettingsApp:
         self._build_overview()
         self._build_game()
         self._build_music()
+        self._build_custom()
         self._build_system()
         self._build_connection()
         self._build_logs()
@@ -300,6 +312,7 @@ class KookBotSettingsApp:
                 "总览": self.overview_tab,
                 "游戏": self.game_tab,
                 "点歌": self.music_tab,
+                "自定义": self.custom_tab,
                 "系统": self.system_tab,
                 "连接": self.connection_tab,
                 "日志": self.log_tab,
@@ -1878,6 +1891,221 @@ class KookBotSettingsApp:
                 top.destroy()
             except tk.TclError:
                 pass
+
+    def _build_custom(self) -> None:
+        card = self._card(self.custom_tab)
+        card.pack(fill="both", expand=True, padx=4, pady=4)
+        inner = tk.Frame(card, bg=CARD)
+        inner.pack(fill="both", expand=True, padx=22, pady=20)
+        tk.Label(
+            inner,
+            text="自定义指令",
+            bg=CARD,
+            fg=TEXT,
+            font=self.font_h2,
+        ).pack(anchor="w")
+        tk.Label(
+            inner,
+            text=(
+                "发送与“指令”完全相同的文字，机器人就回复“回复内容”。"
+                "每条指令只能保存一个回复，可以无限添加。内置指令优先。"
+            ),
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+        ).pack(anchor="w", pady=(4, 12))
+        body = tk.Frame(inner, bg=CARD)
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_columnconfigure(1, weight=1)
+        left = tk.Frame(body, bg=CARD)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        right = tk.Frame(body, bg=CARD)
+        right.grid(row=0, column=1, sticky="nsew")
+        self.custom_tree = ttk.Treeview(
+            left,
+            columns=("command", "reply"),
+            show="headings",
+            height=11,
+            style="Game.Treeview",
+        )
+        self.custom_tree.heading("command", text="指令")
+        self.custom_tree.heading("reply", text="回复预览")
+        self.custom_tree.column("command", width=140, anchor="w")
+        self.custom_tree.column("reply", width=300, anchor="w")
+        self.custom_tree.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(
+            left, orient="vertical", command=self.custom_tree.yview
+        )
+        scrollbar.pack(side="right", fill="y")
+        self.custom_tree.configure(yscrollcommand=scrollbar.set)
+        self.custom_tree.bind("<<TreeviewSelect>>", self._on_custom_select)
+        left_buttons = tk.Frame(left, bg=CARD)
+        left_buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(
+            left_buttons,
+            text="新增 / 清空表单",
+            style="Small.TButton",
+            command=self._custom_new,
+        ).pack(side="left")
+        ttk.Button(
+            left_buttons,
+            text="删除选中",
+            style="Small.TButton",
+            command=self._custom_delete,
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            right, text="指令", bg=CARD, fg=TEXT, font=self.font_ui
+        ).pack(anchor="w")
+        ttk.Entry(
+            right, textvariable=self.custom_command_var, width=40
+        ).pack(fill="x", pady=(4, 12))
+        tk.Label(
+            right, text="回复内容（支持 KMarkdown）", bg=CARD, fg=TEXT, font=self.font_ui
+        ).pack(anchor="w")
+        self.custom_reply_text = tk.Text(
+            right,
+            height=11,
+            wrap="word",
+            font=self.font_ui,
+            bg=CARD,
+            fg=TEXT,
+            relief="solid",
+            borderwidth=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+        )
+        self.custom_reply_text.pack(fill="both", expand=True, pady=(4, 12))
+        ttk.Button(
+            right,
+            text="保存 / 更新",
+            style="Small.TButton",
+            command=self._custom_save,
+        ).pack(anchor="w")
+        tk.Label(
+            right,
+            textvariable=self.custom_command_status_var,
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            justify="left",
+            wraplength=420,
+        ).pack(anchor="w", pady=(10, 0))
+        self._refresh_custom_tree()
+
+    def _refresh_custom_tree(self) -> None:
+        tree = self.custom_tree
+        if tree is None:
+            return
+        for item in tree.get_children():
+            tree.delete(item)
+        for index, entry in enumerate(self._custom_commands):
+            preview = str(entry.get("reply") or "").replace("\n", " ")[:80]
+            tree.insert("", "end", iid=str(index), values=(entry.get("command"), preview))
+
+    def _on_custom_select(self, _event: Any = None) -> None:
+        tree = self.custom_tree
+        if tree is None:
+            return
+        selected = tree.selection()
+        if not selected:
+            return
+        try:
+            index = int(selected[0])
+        except (TypeError, ValueError):
+            return
+        if index < 0 or index >= len(self._custom_commands):
+            return
+        entry = self._custom_commands[index]
+        self.custom_command_var.set(str(entry.get("command") or ""))
+        if self.custom_reply_text is not None:
+            self.custom_reply_text.delete("1.0", "end")
+            self.custom_reply_text.insert("1.0", str(entry.get("reply") or ""))
+
+    def _custom_new(self) -> None:
+        self.custom_command_var.set("")
+        if self.custom_reply_text is not None:
+            self.custom_reply_text.delete("1.0", "end")
+        if self.custom_tree is not None:
+            for item in self.custom_tree.selection():
+                self.custom_tree.selection_remove(item)
+        self.custom_command_status_var.set("填写指令和回复内容后点击“保存 / 更新”。")
+
+    def _custom_save(self) -> None:
+        command = self.custom_command_var.get().strip()
+        reply = (
+            self.custom_reply_text.get("1.0", "end").strip()
+            if self.custom_reply_text is not None
+            else ""
+        )
+        if not command:
+            messagebox.showerror("KookBot", "指令不能为空。", parent=self.root)
+            return
+        if not reply:
+            messagebox.showerror("KookBot", "回复内容不能为空。", parent=self.root)
+            return
+        tree = self.custom_tree
+        selected = tree.selection() if tree is not None else ()
+        index: int | None = None
+        if selected:
+            try:
+                index = int(selected[0])
+            except (TypeError, ValueError):
+                index = None
+        duplicate = next(
+            (
+                i
+                for i, entry in enumerate(self._custom_commands)
+                if i != index
+                and str(entry.get("command") or "").casefold() == command.casefold()
+            ),
+            None,
+        )
+        if duplicate is not None:
+            messagebox.showerror(
+                "KookBot",
+                "这个指令已经存在，请选中它后修改回复内容。",
+                parent=self.root,
+            )
+            return
+        if index is not None and 0 <= index < len(self._custom_commands):
+            self._custom_commands[index] = {"command": command, "reply": reply}
+        else:
+            self._custom_commands.append({"command": command, "reply": reply})
+            index = len(self._custom_commands) - 1
+        save_custom_commands(self._custom_commands)
+        self._refresh_custom_tree()
+        if tree is not None and index is not None:
+            tree.selection_set(str(index))
+            tree.see(str(index))
+        self.custom_command_status_var.set(
+            f"已保存 {len(self._custom_commands)} 条指令。机器人会自动读取，无需重启。"
+        )
+
+    def _custom_delete(self) -> None:
+        tree = self.custom_tree
+        selected = tree.selection() if tree is not None else ()
+        if not selected:
+            messagebox.showinfo("KookBot", "请先选中要删除的指令。", parent=self.root)
+            return
+        try:
+            index = int(selected[0])
+        except (TypeError, ValueError):
+            return
+        if index < 0 or index >= len(self._custom_commands):
+            return
+        command = str(self._custom_commands[index].get("command") or "")
+        if not messagebox.askyesno(
+            "KookBot", f"确定删除指令“{command}”吗？", parent=self.root
+        ):
+            return
+        del self._custom_commands[index]
+        save_custom_commands(self._custom_commands)
+        self._refresh_custom_tree()
+        self._custom_new()
+        self.custom_command_status_var.set(
+            f"已删除“{command}”，当前还有 {len(self._custom_commands)} 条指令。"
+        )
 
     def _build_system(self) -> None:
         container = tk.Frame(self.system_tab, bg=BG)

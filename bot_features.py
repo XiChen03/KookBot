@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import parse_qs, urlparse
@@ -18,9 +19,12 @@ from cards import (
     queue_card,
     search_card,
     status_card,
+    web_search_card,
 )
+from custom_commands import load_custom_commands
 from kook_rest import KookAPIError, KookREST
 from music_manager import MusicCommandError, MusicManager
+from web_search import search_bilibili, search_bing
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +165,7 @@ class BotFeatures:
         self.get_status = get_status
         self._name_cache: Dict[str, str] = {}
         self._name_cache_at = 0.0
+        self._web_sessions: Dict[str, Dict[str, Any]] = {}
 
     # ----------------------------------------------------------- permissions
 
@@ -468,6 +473,19 @@ class BotFeatures:
             source, query = parse_music_request(content, "点歌")
             await self._do_point(guild_id, channel_id, user_id, user_name, source, query)
             return
+        if lower.startswith("b站"):
+            await self._do_web_search(
+                "bilibili", content[2:].lstrip(" ：:"), channel_id
+            )
+            return
+        if lower.startswith("搜索"):
+            await self._do_web_search(
+                "bing", content[2:].lstrip(" ：:"), channel_id
+            )
+            return
+        custom_reply = self._custom_command_reply(content)
+        if custom_reply is not None:
+            await self.reply(channel_id, custom_reply)
 
     async def _send_queue(self, channel_id: str) -> None:
         snap = self.music.snapshot()
@@ -843,6 +861,104 @@ class BotFeatures:
             except ValueError:
                 return
             await self._pick_search(sid, index, user_id, user_name, channel_id)
+            return
+        if value.startswith("web:page:"):
+            parts = value.split(":")
+            if len(parts) != 4:
+                return
+            try:
+                page = int(parts[3])
+            except ValueError:
+                return
+            await self._pick_web_page(parts[2], page, channel_id)
+
+    def _prune_web_sessions(self) -> None:
+        while len(self._web_sessions) > 40:
+            self._web_sessions.pop(next(iter(self._web_sessions)))
+
+    async def _do_web_search(
+        self, kind: str, query: str, channel_id: str
+    ) -> None:
+        query = query.strip()
+        if not query:
+            await self.reply(
+                channel_id,
+                "用法：`B站 关键词` 搜索 B站视频，`搜索 关键词` 使用 Bing 搜索",
+            )
+            return
+        try:
+            page = await (
+                search_bilibili if kind == "bilibili" else search_bing
+            )(query, 1, 3)
+        except Exception as exc:
+            logger.warning("web search failed: %s", exc)
+            await self.reply(channel_id, f"❌ 搜索失败：{exc}")
+            return
+        sid = secrets.token_urlsafe(6)
+        self._web_sessions[sid] = {
+            "kind": kind,
+            "query": query,
+            "total_pages": page.total_pages,
+        }
+        self._prune_web_sessions()
+        await self.reply_card(
+            channel_id,
+            web_search_card(
+                kind=kind,
+                query=query,
+                page=page.page,
+                total_pages=page.total_pages,
+                results=page.results,
+                has_more=page.has_more,
+                session_id=sid,
+            ),
+        )
+
+    async def _pick_web_page(
+        self, sid: str, page: int, channel_id: str
+    ) -> None:
+        session = self._web_sessions.get(sid)
+        if session is None:
+            await self.reply(channel_id, "搜索已过期，请重新发送搜索指令。")
+            return
+        if page < 1:
+            return
+        total_pages = session.get("total_pages")
+        if total_pages and page > int(total_pages):
+            await self.reply(channel_id, "已经是最后一页了。")
+            return
+        kind = str(session.get("kind") or "")
+        query = str(session.get("query") or "")
+        try:
+            result = await (
+                search_bilibili if kind == "bilibili" else search_bing
+            )(query, page, 3)
+        except Exception as exc:
+            logger.warning("web search page failed: %s", exc)
+            await self.reply(channel_id, f"❌ 翻页搜索失败：{exc}")
+            return
+        session["total_pages"] = result.total_pages or total_pages
+        await self.reply_card(
+            channel_id,
+            web_search_card(
+                kind=kind,
+                query=query,
+                page=result.page,
+                total_pages=result.total_pages,
+                results=result.results,
+                has_more=result.has_more,
+                session_id=sid,
+            ),
+        )
+
+    def _custom_command_reply(self, content: str) -> Optional[str]:
+        try:
+            for entry in load_custom_commands():
+                if content.casefold() == entry["command"].casefold():
+                    return entry["reply"]
+        except Exception as exc:
+            logger.warning("load custom commands failed: %s", exc)
+        return None
 
     async def _pick_search(
         self,
