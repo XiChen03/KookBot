@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from urllib.parse import parse_qs, urlparse
 
 from khl import Event, PublicMessage
 
@@ -26,6 +27,26 @@ logger = logging.getLogger(__name__)
 MENTION_RE = re.compile(r"\(met\)\d+\(met\)")
 ROLE_RE = re.compile(r"\(rol\)\d+\(rol\)")
 CHANNEL_RE = re.compile(r"\(chn\)\d+\(chn\)")
+
+
+def parse_qq_playlist_id(text: str) -> Optional[str]:
+    """Extract the id/disstid from a QQ Music playlist link or bare id."""
+
+    raw = (text or "").strip()
+    if raw.isdigit():
+        return raw
+    match = re.search(r"https?://\S+", raw)
+    if not match:
+        return None
+    parsed = urlparse(match.group(0))
+    if "qq.com" not in parsed.netloc.lower():
+        return None
+    params = parse_qs(parsed.query)
+    for key in ("id", "disstid"):
+        values = params.get(key) or []
+        if values and str(values[0]).isdigit():
+            return str(values[0])
+    return None
 
 ADMIN_ADD_COMMANDS = {
     "添加管理员",
@@ -367,6 +388,13 @@ class BotFeatures:
                 lines.append("**额外管理员**：" + "、".join(extras))
             await self.reply(channel_id, "\n".join(lines) or "**管理员**：无")
             return
+        if lower.startswith("歌单"):
+            playlist_text = content[2:].strip()
+            if playlist_text:
+                await self._do_playlist(
+                    guild_id, channel_id, user_id, user_name, playlist_text
+                )
+                return
         if lower in {"队列", "播放列表", "歌单"}:
             await self._send_queue(channel_id)
             return
@@ -534,6 +562,69 @@ class BotFeatures:
             channel_id,
             f"🎵 已点歌：**{track.title}** - {track.artist or '未知歌手'}"
             f"（{track.source_label}）",
+        )
+
+    async def _do_playlist(
+        self,
+        guild_id: str,
+        channel_id: str,
+        user_id: str,
+        user_name: str,
+        link: str,
+    ) -> None:
+        playlist_id = parse_qq_playlist_id(link)
+        if not playlist_id:
+            await self.reply(
+                channel_id,
+                "用法：`歌单 QQ音乐歌单链接`，例如 `歌单 https://y.qq.com/n/ryqq/playlist/3090697143`",
+            )
+            return
+        voice = await self.user_voice_channel(guild_id, user_id)
+        if voice is None:
+            await self.reply(
+                channel_id, "🎤 请先进入一个语音频道，再发送歌单指令"
+            )
+            return
+        voice_id, voice_name = voice
+        try:
+            name, tracks = await self.music.api.fetch_qq_playlist(playlist_id)
+        except Exception as exc:
+            logger.exception("fetch playlist failed")
+            await self.reply(channel_id, f"❌ 读取歌单失败：{exc}")
+            return
+        tracks = tracks[:1000]
+        await self.reply(
+            channel_id,
+            f"🎵 正在加入歌单：**{name}**（{len(tracks)} 首）…",
+        )
+        loop_note = ""
+        if self.music.loop_mode == "one":
+            self.music.loop_mode = "all"
+            loop_note = "循环模式已临时切为列表循环。"
+        added = 0
+        for track in tracks:
+            chosen = track.assign_requester(user_id, user_name)
+            try:
+                await self.music.add_track(
+                    chosen,
+                    guild_id=guild_id,
+                    voice_channel_id=voice_id,
+                    voice_channel_name=voice_name,
+                    text_channel_id=channel_id,
+                    enforce_limit=False,
+                )
+                added += 1
+            except MusicCommandError as exc:
+                await self.reply(channel_id, f"❌ {exc}")
+                break
+            except Exception as exc:
+                logger.exception("add playlist track failed")
+                await self.reply(channel_id, f"❌ 加入歌单失败：{exc}")
+                break
+        await self.reply(
+            channel_id,
+            f"🎵 已加入歌单：**{name}**，共 {added} 首。"
+            + (f"\n{loop_note}" if loop_note else ""),
         )
 
     async def _do_join_voice(

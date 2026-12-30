@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 QQ_SEARCH_URL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 QQ_SMARTBOX_URL = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg"
+QQ_PLAYLIST_URL = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg"
 QQ_VKEY_URL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 NETEASE_SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
 NETEASE_STREAM_URL = "https://music.163.com/api/song/enhance/player/url"
@@ -253,11 +254,12 @@ class MusicAPI:
         for song in raw_songs:
             if not isinstance(song, dict):
                 continue
-            mid = str(song.get("mid") or "")
+            mid = str(song.get("mid") or song.get("songmid") or "")
             if not mid:
                 continue
-            album = song.get("album") or {}
-            album_mid = str(album.get("mid") or "")
+            album_raw = song.get("album")
+            album = album_raw if isinstance(album_raw, dict) else {}
+            album_mid = str(album.get("mid") or song.get("albummid") or "")
             cover = (
                 f"https://y.qq.com/music/photo_new/T002R300x300M000{album_mid}.jpg"
                 if album_mid
@@ -268,13 +270,15 @@ class MusicAPI:
                 interval = int(song.get("interval") or 0)
             except (TypeError, ValueError):
                 interval = 0
+            title = song.get("name") or song.get("songname") or "（未知）"
+            album_name = album.get("name") or song.get("albumname") or ""
             result.append(
                 Track(
                     source="qq",
                     source_id=mid,
-                    title=html.unescape(str(song.get("name") or "（未知）")),
+                    title=html.unescape(str(title)),
                     artist=_join_names(song.get("singer")),
-                    album=html.unescape(str(album.get("name") or "")),
+                    album=html.unescape(str(album_name)),
                     cover_url=cover,
                     duration=interval,
                     vip=bool(int(pay.get("pay_play") or 0))
@@ -283,6 +287,36 @@ class MusicAPI:
                 )
             )
         return result
+
+    async def fetch_qq_playlist(
+        self, playlist_id: str
+    ) -> Tuple[str, List[Track]]:
+        """Fetch a public QQ Music playlist and its songs in order."""
+
+        playlist_id = str(playlist_id).strip()
+        data = await self._json(
+            "GET",
+            QQ_PLAYLIST_URL,
+            headers=self._qq_headers(),
+            params={
+                "type": "1",
+                "json": "1",
+                "utf8": "1",
+                "onlysong": "0",
+                "disstid": playlist_id,
+                "format": "json",
+                "g_tk": "5381",
+            },
+        )
+        cdlist = data.get("cdlist") if isinstance(data, dict) else None
+        if not isinstance(cdlist, list) or not cdlist:
+            raise MusicError("没有找到这个 QQ 音乐歌单（可能是私密歌单）")
+        playlist = cdlist[0] if isinstance(cdlist[0], dict) else {}
+        name = str(playlist.get("dissname") or f"歌单 {playlist_id}")
+        tracks = self._parse_qq_songs(playlist.get("songlist") or [])
+        if not tracks:
+            raise MusicError("这个歌单里没有可播放的歌曲")
+        return name, tracks
 
     async def search_qq(self, query: str, limit: int = 10) -> List[Track]:
         query = query.strip()

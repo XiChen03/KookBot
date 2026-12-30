@@ -285,10 +285,11 @@ class MusicManager:
         voice_channel_id: str,
         voice_channel_name: str,
         text_channel_id: str,
+        enforce_limit: bool = True,
     ) -> int:
         if not self._enabled():
             raise MusicCommandError("点歌系统当前已关闭")
-        if len(self.queue) >= self._max_queue():
+        if enforce_limit and len(self.queue) >= self._max_queue():
             raise MusicCommandError(
                 f"队列已满（最多 {self._max_queue()} 首），请等待播放或让管理员清空队列"
             )

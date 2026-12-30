@@ -1,6 +1,10 @@
 import unittest
 
-from bot_features import parse_music_request, strip_kook_markup
+from bot_features import (
+    parse_music_request,
+    parse_qq_playlist_id,
+    strip_kook_markup,
+)
 
 
 class ParsingTests(unittest.TestCase):
@@ -32,6 +36,15 @@ class ParsingTests(unittest.TestCase):
     def test_unrelated_text_is_not_a_music_request(self):
         self.assertEqual(parse_music_request("帮助", "点歌"), (None, ""))
         self.assertEqual(parse_music_request("这不是命令", "搜歌"), (None, ""))
+
+    def test_qq_playlist_id_from_share_link(self):
+        link = (
+            "https://i2.y.qq.com/n3/other/pages/details/playlist.html"
+            "?platform=11&appshare=android_qq&id=3090697143&ADTAG=qfshare"
+        )
+        self.assertEqual(parse_qq_playlist_id(link), "3090697143")
+        self.assertEqual(parse_qq_playlist_id("3090697143"), "3090697143")
+        self.assertIsNone(parse_qq_playlist_id("https://example.com/?id=1"))
 
 
 if __name__ == "__main__":

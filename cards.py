@@ -68,7 +68,8 @@ def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
             "`点歌 晴天` 自动搜索并播放\n"
             "`QQ点歌 晴天` 只搜 QQ 音乐\n"
             "`网易点歌 晴天` 只搜网易云\n"
-            "`搜歌 晴天` 打开候选菜单，自己选版本"
+            "`搜歌 晴天` 打开候选菜单，自己选版本\n"
+            "`歌单 链接` 按顺序播放整个 QQ 音乐歌单"
         ),
         _divider(),
         _section(
