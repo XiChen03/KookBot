@@ -54,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.11.0"
+APP_VERSION = "2.12.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -186,7 +186,7 @@ class KookBotSettingsApp:
             value=env_str("KOOK_WEBHOOK_PUBLIC_URL")
         )
         self.music_idle_var = tk.StringVar(
-            value=str(env_int("KOOK_MUSIC_IDLE_LEAVE", 180, 0, 3600))
+            value=str(env_int("KOOK_MUSIC_IDLE_LEAVE", 360, 0, 3600))
         )
         self.music_max_queue_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_MAX_QUEUE", 30, 1, 100))
@@ -629,7 +629,7 @@ class KookBotSettingsApp:
             inner, text="当前歌曲：暂无", bg=CARD, fg=TEXT, font=self.font_ui, wraplength=380, justify="left"
         )
         self.ov_current.pack(anchor="w", pady=(7, 2))
-        self.ov_queue = tk.Label(inner, text="待播：0 首 · 循环：关闭", bg=CARD, fg=TEXT, font=self.font_ui)
+        self.ov_queue = tk.Label(inner, text="待播：0 首 · 循环：单曲循环", bg=CARD, fg=TEXT, font=self.font_ui)
         self.ov_queue.pack(anchor="w", pady=2)
         self.ov_voice = tk.Label(inner, text="语音：未加入", bg=CARD, fg=TEXT, font=self.font_ui)
         self.ov_voice.pack(anchor="w", pady=2)
@@ -1332,7 +1332,7 @@ class KookBotSettingsApp:
         )
         add_row(
             2,
-            "无歌后自动退房（秒）",
+            "独自在语音闲置多久退出（秒）",
             ttk.Spinbox(grid, from_=0, to=3600, increment=30, width=8, textvariable=self.music_idle_var),
         )
         add_row(
@@ -2439,7 +2439,7 @@ class KookBotSettingsApp:
             max_queue = int(self.music_max_queue_var.get())
             webhook_port = int(self.webhook_port_var.get())
         except ValueError:
-            messagebox.showerror("KookBot", "刷新间隔、音量、退房秒数、队列数量和 Webhook 端口必须是整数。", parent=self.root)
+            messagebox.showerror("KookBot", "刷新间隔、音量、独自离开秒数、队列数量和 Webhook 端口必须是整数。", parent=self.root)
             return
         if not (60 <= interval <= 86400):
             messagebox.showerror("KookBot", "刷新间隔需要在 60 到 86400 秒之间。", parent=self.root)
@@ -2591,7 +2591,7 @@ class KookBotSettingsApp:
             self.ov_game_id.config(text="游戏 ID：—")
             self.ov_last_refresh.config(text="上次刷新：—")
             self.ov_current.config(text="当前歌曲：暂无")
-            self.ov_queue.config(text="待播：0 首 · 循环：关闭")
+            self.ov_queue.config(text="待播：0 首 · 循环：单曲循环")
             self.ov_voice.config(text="语音：未加入")
             self.ov_volume.config(text="音量：—")
             self.ov_uptime.config(text="后台运行：—")
@@ -2680,8 +2680,8 @@ class KookBotSettingsApp:
             )
         else:
             self.ov_current.config(text="当前歌曲：暂无")
-        loop_label = {"off": "关闭", "one": "单曲", "all": "列表"}.get(
-            str(music.get("loop_mode") or "off"), "关闭"
+        loop_label = {"off": "关闭", "one": "单曲循环", "all": "列表循环"}.get(
+            str(music.get("loop_mode") or "one"), "单曲循环"
         )
         self.ov_queue.config(
             text=f"待播：{music.get('queue_len') or 0} 首 · 循环：{loop_label}"

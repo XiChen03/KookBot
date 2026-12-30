@@ -68,14 +68,16 @@ class MusicManager:
         api: MusicAPI,
         *,
         ffmpeg_path: Optional[str] = None,
+        bot_id: str = "",
     ) -> None:
         self.rest = rest
         self.api = api
+        self._bot_id = str(bot_id or "")
         self.ffmpeg_path = ffmpeg_path or find_ffmpeg()
         self.queue: Deque[Track] = deque()
         self.current: Optional[Track] = None
         self.paused = False
-        self.loop_mode = "off"
+        self.loop_mode = self._configured_loop_mode()
         self.volume = self._configured_volume()
         self.voice_channel_id: Optional[str] = None
         self.voice_channel_name = ""
@@ -93,6 +95,8 @@ class MusicManager:
         self._position = 0.0
         self._notified_current = False
         self._idle_since: Optional[float] = None
+        self._voice_has_humans: Optional[bool] = None
+        self._last_voice_check = 0.0
         self._last_leave = 0.0
         self._search_sessions: Dict[str, SearchSession] = {}
         self._history: Deque[Track] = deque(maxlen=30)
@@ -120,7 +124,12 @@ class MusicManager:
 
     @staticmethod
     def _idle_timeout() -> int:
-        return env_int("KOOK_MUSIC_IDLE_LEAVE", 180, 0, 3600)
+        return env_int("KOOK_MUSIC_IDLE_LEAVE", 360, 0, 3600)
+
+    @staticmethod
+    def _configured_loop_mode() -> str:
+        mode = env_str("KOOK_MUSIC_LOOP_MODE", "one").strip().lower()
+        return mode if mode in {"off", "one", "all"} else "one"
 
     @staticmethod
     def _max_queue() -> int:
@@ -404,6 +413,7 @@ class MusicManager:
         if mode not in {"off", "one", "all"}:
             raise MusicCommandError("循环模式只能是：关闭 / 单曲 / 列表")
         self.loop_mode = mode
+        update_env_file({"KOOK_MUSIC_LOOP_MODE": mode})
         return mode
 
     async def leave(self) -> bool:
@@ -496,6 +506,8 @@ class MusicManager:
 
         self.voice_channel_id = voice_channel_id
         self.voice_channel_name = voice_channel_name
+        self._voice_has_humans = None
+        self._last_voice_check = 0.0
         self.guild_id = guild_id
         self.text_channel_id = text_channel_id
         self._encoder = encoder
@@ -668,7 +680,7 @@ class MusicManager:
                         self._current_headers = {}
                         self._idle_since = None
                         continue
-                    if self._idle_should_leave():
+                    if await self._idle_should_leave():
                         await self._notify_idle_leave()
                         break
                     await self._feed_silence()
@@ -696,7 +708,7 @@ class MusicManager:
             if not self.paused:
                 if self.current is not None or self.queue:
                     return
-                if self._idle_should_leave():
+                if await self._idle_should_leave():
                     return
             try:
                 stdin.write(SILENCE_FRAME)
@@ -811,7 +823,7 @@ class MusicManager:
         )
 
     async def _notify_idle_leave(self) -> None:
-        await self._notify("⏸ 长时间没有点歌，机器人已离开语音频道。")
+        await self._notify("⏸ 语音频道只剩机器人，已自动离开。")
 
     async def _notify(self, text: str) -> None:
         channel_id = self.text_channel_id
@@ -822,16 +834,34 @@ class MusicManager:
         except Exception as exc:  # never let notifications kill playback
             logger.warning("music notification failed: %s", exc)
 
-    def _idle_should_leave(self) -> bool:
+    async def _idle_should_leave(self) -> bool:
         if self.paused or self.current is not None or self.queue:
             return False
         timeout = self._idle_timeout()
-        if timeout <= 0:
+        if timeout <= 0 or not self.voice_channel_id:
+            return False
+        now = time.time()
+        if now - self._last_voice_check >= 5:
+            self._last_voice_check = now
+            try:
+                users = await self.rest.fetch_voice_channel_users(
+                    self.voice_channel_id
+                )
+                self._voice_has_humans = any(
+                    str(user.get("id") or "") != self._bot_id
+                    and not bool(user.get("bot"))
+                    for user in users
+                )
+            except Exception as exc:
+                logger.warning("检查语音频道成员失败，暂不自动退出：%s", exc)
+                self._voice_has_humans = True
+        if self._voice_has_humans is not False:
+            self._idle_since = None
             return False
         if self._idle_since is None:
-            self._idle_since = time.time()
+            self._idle_since = now
             return False
-        return time.time() - self._idle_since >= timeout
+        return now - self._idle_since >= timeout
 
     async def _keepalive_loop(self) -> None:
         try:

@@ -124,6 +124,18 @@ class BotFeatures:
     def is_admin(self, user_id: Optional[str]) -> bool:
         return bool(user_id) and str(user_id) in self.admin_ids()
 
+    def _help_menu(self) -> List[Dict[str, Any]]:
+        loop_mode = ""
+        try:
+            loop_mode = str(
+                self.music.loop_mode
+                or self.music.snapshot().get("loop_mode")
+                or "one"
+            )
+        except Exception:
+            loop_mode = "one"
+        return help_card(loop_mode=loop_mode)
+
     async def _member_name_map(self) -> Dict[str, str]:
         now = time.time()
         if self._name_cache and now - self._name_cache_at < 120:
@@ -330,7 +342,7 @@ class BotFeatures:
 
         # Menus and help
         if lower in {"帮助", "菜单", "help", "点歌帮助", "音乐菜单", "指令"}:
-            await self.reply_card(channel_id, help_card())
+            await self.reply_card(channel_id, self._help_menu())
             return
         if lower in {"状态", "机器人状态", "status"}:
             await self._send_status(channel_id)
@@ -445,7 +457,7 @@ class BotFeatures:
         query: str,
     ) -> None:
         if not query:
-            await self.reply_card(channel_id, help_card())
+            await self.reply_card(channel_id, self._help_menu())
             return
         try:
             tracks, errors, sid = await self.music.search_menu(
@@ -492,7 +504,7 @@ class BotFeatures:
         query: str,
     ) -> None:
         if not query:
-            await self.reply_card(channel_id, help_card())
+            await self.reply_card(channel_id, self._help_menu())
             return
         voice = await self.user_voice_channel(guild_id, user_id)
         if voice is None:
@@ -662,7 +674,7 @@ class BotFeatures:
             user_name = user_id
 
         if value == "menu:help":
-            await self.reply_card(channel_id, help_card())
+            await self.reply_card(channel_id, self._help_menu())
             return
         if value == "menu:queue":
             await self._send_queue(channel_id)

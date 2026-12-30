@@ -54,6 +54,10 @@ class CardTests(unittest.TestCase):
         self.assertIn("music:pick:sid:0", values)
         self.assertIn("music:pick:sid:1", values)
 
+    def test_help_card_shows_current_loop_mode(self):
+        text = json.dumps(help_card(loop_mode="one"), ensure_ascii=False)
+        self.assertIn("当前循环模式：**单曲循环**", text)
+
 
 if __name__ == "__main__":
     unittest.main()

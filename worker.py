@@ -448,7 +448,7 @@ async def _run_session(
             game_id = str(game.id)
             game_name = game.name
 
-        manager = MusicManager(rest, api)
+        manager = MusicManager(rest, api, bot_id=bot_id)
         if manager.ffmpeg_path is None:
             logger.warning("没有找到 ffmpeg，点歌系统将无法推流")
         state.music = manager

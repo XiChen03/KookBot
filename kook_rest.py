@@ -338,6 +338,23 @@ class KookREST:
             return [item for item in items if isinstance(item, dict)]
         return []
 
+    async def fetch_voice_channel_users(
+        self, channel_id: str
+    ) -> List[Dict[str, Any]]:
+        """返回当前连接在某个语音频道的用户。"""
+
+        data = await self._request(
+            "GET",
+            "channel/user-list",
+            params={"channel_id": str(channel_id)},
+        )
+        if isinstance(data, dict):
+            items = data.get("items") or []
+            return [item for item in items if isinstance(item, dict)]
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+        return []
+
     async def send_message(
         self,
         channel_id: str,

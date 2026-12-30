@@ -55,6 +55,10 @@ class FakeKookServer:
                 "bot": True,
             },
         ]
+        self.voice_channel_users_data = [
+            {"id": "123", "username": "xiaoming", "nickname": "小明", "bot": False},
+            {"id": "999", "username": "bot", "nickname": "机器人", "bot": True},
+        ]
         self.force_auth_failure = False
 
     async def _auth_error(self, request):
@@ -225,6 +229,18 @@ class FakeKookServer:
             }
         )
 
+    async def voice_channel_users(self, request):
+        error = await self._auth_error(request)
+        if error is not None:
+            return error
+        return web.json_response(
+            {
+                "code": 0,
+                "message": "操作成功",
+                "data": {"items": self.voice_channel_users_data},
+            }
+        )
+
 
 class KookRESTTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -242,6 +258,9 @@ class KookRESTTests(unittest.IsolatedAsyncioTestCase):
         app.router.add_get("/api/v3/friend", self.fake.friend_list)
         app.router.add_get(
             "/api/v3/guild/user-list", self.fake.guild_users
+        )
+        app.router.add_get(
+            "/api/v3/channel/user-list", self.fake.voice_channel_users
         )
         app.router.add_post(
             "/api/v3/friend/handle-request", self.fake.friend_handle
@@ -380,6 +399,11 @@ class KookRESTTests(unittest.IsolatedAsyncioTestCase):
                 GuildMember("999", "bot", "机器人", "0002", True),
             ],
         )
+
+    async def test_fetch_voice_channel_users(self) -> None:
+        users = await self.rest.fetch_voice_channel_users("voice-1")
+        self.assertEqual([item["id"] for item in users], ["123", "999"])
+        self.assertFalse(users[0]["bot"])
 
     async def test_auth_failure_is_reported_with_hint(self) -> None:
         bad = KookREST("wrong-token", base_url=self.base_url)

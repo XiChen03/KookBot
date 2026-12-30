@@ -54,8 +54,13 @@ def _buttons(*buttons: Dict[str, Any]) -> Dict[str, Any]:
     return {"type": "action-group", "elements": list(buttons[:4])}
 
 
-def help_card() -> List[Dict[str, Any]]:
+def help_card(loop_mode: Optional[str] = None) -> List[Dict[str, Any]]:
     menu_title = env_str("KOOK_MENU_TITLE", "KookBot") or "KookBot"
+    loop_label = {
+        "off": "关闭",
+        "one": "单曲循环",
+        "all": "列表循环",
+    }.get(str(loop_mode or ""), "")
     modules = [
         _header(f"🎵 {menu_title} 中文菜单"),
         _section(
@@ -70,6 +75,7 @@ def help_card() -> List[Dict[str, Any]]:
             "**播放控制**\n"
             "`队列`  `切歌`  `暂停`  `继续`  `停止`\n"
             "`音量 80`  `循环`  `加入语音`  `离开语音`"
+            + (f"\n当前循环模式：**{loop_label}**" if loop_label else "")
         ),
         _divider(),
         _section(
@@ -247,7 +253,7 @@ def status_card(
                 else "无"
             )
             + f"\n**待播**：{queue_len} 首 · 循环："
-            + {"off": "关闭", "one": "单曲", "all": "列表"}.get(loop_mode, "关闭")
+            + {"off": "关闭", "one": "单曲循环", "all": "列表循环"}.get(loop_mode, "关闭")
         ),
         _context("已加入服务器：" + ("、".join(guilds[:5]) if guilds else "无")),
         _buttons(
