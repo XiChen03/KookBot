@@ -107,6 +107,7 @@ class MusicManager:
         self._current_headers: Dict[str, str] = {}
         self._session_failed = False
         self._session_epoch = 0
+        self._retry_decoder = False
 
     # ------------------------------------------------------------------ config
 
@@ -681,6 +682,7 @@ class MusicManager:
                         self._notified_current = False
                         self._current_url = None
                         self._current_headers = {}
+                        self._retry_decoder = False
                         self._idle_since = None
                         continue
                     await self._feed_silence()
@@ -783,6 +785,20 @@ class MusicManager:
         if self.paused:
             return
         if decoder is not None and decoder.returncode not in (None, 0):
+            if not self._retry_decoder:
+                self._retry_decoder = True
+                self._current_url = None
+                self._current_headers = {}
+                self._position = 0.0
+                logger.warning(
+                    "解码器退出 %s（%s），重新获取播放地址后重试",
+                    decoder.returncode,
+                    track.display,
+                )
+                await self._notify(
+                    f"⚠️ 播放地址可能已过期，正在重新获取并重试「{track.display}」…"
+                )
+                return
             await self._notify(
                 f"⚠️ 「{track.display}」解码失败（ffmpeg 退出码 {decoder.returncode}）"
             )
@@ -796,6 +812,7 @@ class MusicManager:
         self._notified_current = False
         self._current_url = None
         self._current_headers = {}
+        self._retry_decoder = False
 
     async def _track_finished(self) -> None:
         track = self.current
@@ -805,6 +822,11 @@ class MusicManager:
         if mode == "one" and track is not None:
             self._position = 0.0
             self._notified_current = True
+            # QQ/NetEase stream URLs carry a limited-lifetime vkey. Do not
+            # reuse the old URL when a single track loops.
+            self._current_url = None
+            self._current_headers = {}
+            self._retry_decoder = False
             return
         if mode == "all" and track is not None:
             self.queue.append(track)
