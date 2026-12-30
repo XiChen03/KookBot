@@ -60,6 +60,9 @@ class WorkerState:
             "owner_ids": [],
             "admin_ids": [],
             "member_names": {},
+            "connection_mode": env_str("KOOK_CONNECTION_MODE", "websocket") or "websocket",
+            "webhook_port": env_int("KOOK_WEBHOOK_PORT", 5000, 1, 65535),
+            "webhook_route": env_str("KOOK_WEBHOOK_ROUTE", "/khl-wh") or "/khl-wh",
             "guilds": [],
             "last_error": "",
         }
@@ -449,6 +452,18 @@ async def _run_session(
         if manager.ffmpeg_path is None:
             logger.warning("没有找到 ffmpeg，点歌系统将无法推流")
         state.music = manager
+        connection_mode = (
+            env_str("KOOK_CONNECTION_MODE", "websocket").strip().lower()
+            or "websocket"
+        )
+        if connection_mode not in {"websocket", "webhook"}:
+            raise SessionError(
+                "KOOK_CONNECTION_MODE 只能是 websocket 或 webhook"
+            )
+        webhook_port = env_int("KOOK_WEBHOOK_PORT", 5000, 1, 65535)
+        webhook_route = env_str("KOOK_WEBHOOK_ROUTE", "/khl-wh").strip() or "/khl-wh"
+        if not webhook_route.startswith("/"):
+            webhook_route = "/" + webhook_route
         state.update(
             state="running",
             online=False,
@@ -461,6 +476,9 @@ async def _run_session(
             game_source="启动中",
             guilds=guild_names,
             owner_ids=owner_ids,
+            connection_mode=connection_mode,
+            webhook_port=webhook_port,
+            webhook_route=webhook_route,
             last_error="",
         )
         logger.info(
@@ -473,11 +491,30 @@ async def _run_session(
         )
 
         try:
-            from khl import Bot, EventTypes, Message
+            from khl import Bot, Cert, EventTypes, Message
         except ImportError as exc:
             raise SessionError("没有安装 khl.py") from exc
 
-        bot = Bot(token=token)
+        if connection_mode == "webhook":
+            verify_token = env_str("KOOK_WEBHOOK_VERIFY_TOKEN").strip()
+            if not verify_token:
+                raise SessionError(
+                    "Webhook 模式需要先填写 KOOK_WEBHOOK_VERIFY_TOKEN"
+                )
+            cert = Cert(
+                type=Cert.Types.WEBHOOK,
+                token=token,
+                verify_token=verify_token,
+                encrypt_key=env_str("KOOK_WEBHOOK_ENCRYPT_KEY").strip(),
+            )
+            bot = Bot(
+                cert=cert,
+                port=webhook_port,
+                route=webhook_route,
+                compress=False,
+            )
+        else:
+            bot = Bot(token=token)
         features = BotFeatures(
             rest=rest,
             music=manager,
@@ -508,8 +545,20 @@ async def _run_session(
             _friend_loop(rest, stop_event, state),
             name="friend-requests",
         )
-        logger.info("正在连接 KOOK WebSocket…")
-        bot_task = asyncio.create_task(bot.start(), name="kook-websocket")
+        if connection_mode == "webhook":
+            logger.info(
+                "正在启动 KOOK Webhook 监听：http://0.0.0.0:%s%s",
+                webhook_port,
+                webhook_route,
+            )
+            bot_task = asyncio.create_task(
+                bot.start(), name="kook-webhook"
+            )
+        else:
+            logger.info("正在连接 KOOK WebSocket…")
+            bot_task = asyncio.create_task(
+                bot.start(), name="kook-websocket"
+            )
         stop_task = asyncio.create_task(stop_event.wait(), name="worker-stop")
 
         done, _ = await asyncio.wait(
@@ -518,8 +567,12 @@ async def _run_session(
         if bot_task in done:
             exc = bot_task.exception()
             if exc is not None:
-                raise SessionError(f"KOOK WebSocket 断开：{exc}") from exc
-            raise SessionError("KOOK WebSocket 客户端意外退出")
+                raise SessionError(
+                    f"KOOK {connection_mode} 连接断开：{exc}"
+                ) from exc
+            raise SessionError(
+                f"KOOK {connection_mode} 客户端意外退出"
+            )
         logger.info("收到退出请求，正在停止机器人…")
     finally:
         if stop_task is not None:

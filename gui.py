@@ -54,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -167,6 +167,24 @@ class KookBotSettingsApp:
         self.music_volume_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_VOLUME", 60, 0, 100))
         )
+        self.connection_mode_var = tk.StringVar(
+            value=(env_str("KOOK_CONNECTION_MODE", "websocket") or "websocket").strip().lower()
+        )
+        self.webhook_verify_var = tk.StringVar(
+            value=env_str("KOOK_WEBHOOK_VERIFY_TOKEN")
+        )
+        self.webhook_encrypt_var = tk.StringVar(
+            value=env_str("KOOK_WEBHOOK_ENCRYPT_KEY")
+        )
+        self.webhook_port_var = tk.StringVar(
+            value=str(env_int("KOOK_WEBHOOK_PORT", 5000, 1, 65535))
+        )
+        self.webhook_route_var = tk.StringVar(
+            value=env_str("KOOK_WEBHOOK_ROUTE", "/khl-wh") or "/khl-wh"
+        )
+        self.webhook_public_var = tk.StringVar(
+            value=env_str("KOOK_WEBHOOK_PUBLIC_URL")
+        )
         self.music_idle_var = tk.StringVar(
             value=str(env_int("KOOK_MUSIC_IDLE_LEAVE", 180, 0, 3600))
         )
@@ -259,11 +277,13 @@ class KookBotSettingsApp:
         self.game_tab = tk.Frame(self.notebook, bg=BG)
         self.music_tab = tk.Frame(self.notebook, bg=BG)
         self.system_tab = tk.Frame(self.notebook, bg=BG)
+        self.connection_tab = tk.Frame(self.notebook, bg=BG)
         self.log_tab = tk.Frame(self.notebook, bg=BG)
         self.notebook.add(self.overview_tab, text="总览")
         self.notebook.add(self.game_tab, text="游戏")
         self.notebook.add(self.music_tab, text="点歌")
         self.notebook.add(self.system_tab, text="系统")
+        self.notebook.add(self.connection_tab, text="连接")
         self.notebook.add(self.log_tab, text="日志")
         self.notebook.bind("<<NotebookTabChanged>>", lambda _e: self._poll_logs())
 
@@ -271,6 +291,7 @@ class KookBotSettingsApp:
         self._build_game()
         self._build_music()
         self._build_system()
+        self._build_connection()
         self._build_logs()
         initial_tab = env_str("GUI_INITIAL_TAB")
         if initial_tab:
@@ -279,6 +300,7 @@ class KookBotSettingsApp:
                 "游戏": self.game_tab,
                 "点歌": self.music_tab,
                 "系统": self.system_tab,
+                "连接": self.connection_tab,
                 "日志": self.log_tab,
             }
             if initial_tab in mapping:
@@ -2018,6 +2040,124 @@ class KookBotSettingsApp:
             font=self.font_small,
         ).pack(anchor="w", pady=(4, 0))
 
+    def _build_connection(self) -> None:
+        card = self._card(self.connection_tab)
+        card.pack(fill="both", expand=True, padx=4, pady=4)
+        inner = tk.Frame(card, bg=CARD)
+        inner.pack(fill="both", expand=True, padx=22, pady=20)
+        tk.Label(
+            inner, text="连接模式", bg=CARD, fg=TEXT, font=self.font_h2
+        ).pack(anchor="w")
+        tk.Label(
+            inner,
+            text="WebSocket（默认）与 Webhook（回调）二选一；KOOK 开发者后台的连接模式必须与此一致，二者不能同时使用。",
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=900,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 14))
+
+        grid = tk.Frame(inner, bg=CARD)
+        grid.pack(fill="x")
+        grid.grid_columnconfigure(1, weight=1)
+
+        def add_row(row: int, label: str, widget: tk.Widget) -> None:
+            tk.Label(
+                grid,
+                text=label,
+                bg=CARD,
+                fg=TEXT,
+                font=self.font_ui,
+                anchor="w",
+            ).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 14))
+            widget.grid(row=row, column=1, sticky="w", pady=4)
+
+        mode_row = tk.Frame(grid, bg=CARD)
+        ttk.Radiobutton(
+            mode_row,
+            text="WebSocket（直连，默认）",
+            variable=self.connection_mode_var,
+            value="websocket",
+            style="Card.TRadiobutton",
+        ).pack(side="left")
+        ttk.Radiobutton(
+            mode_row,
+            text="Webhook（公网回调）",
+            variable=self.connection_mode_var,
+            value="webhook",
+            style="Card.TRadiobutton",
+        ).pack(side="left", padx=(18, 0))
+        add_row(0, "连接方式", mode_row)
+        add_row(
+            1,
+            "Webhook 本地端口",
+            ttk.Spinbox(
+                grid,
+                from_=1,
+                to=65535,
+                increment=1,
+                width=10,
+                textvariable=self.webhook_port_var,
+            ),
+        )
+        add_row(
+            2,
+            "回调路由",
+            ttk.Entry(grid, textvariable=self.webhook_route_var, width=32),
+        )
+        add_row(
+            3,
+            "Verify Token",
+            ttk.Entry(grid, textvariable=self.webhook_verify_var, width=58),
+        )
+        add_row(
+            4,
+            "Encrypt Key（可选）",
+            ttk.Entry(grid, textvariable=self.webhook_encrypt_var, width=58),
+        )
+        public_row = tk.Frame(grid, bg=CARD)
+        ttk.Entry(
+            public_row, textvariable=self.webhook_public_var, width=58
+        ).pack(side="left")
+        ttk.Button(
+            public_row,
+            text="复制回调地址",
+            style="Small.TButton",
+            command=self._copy_webhook_callback,
+        ).pack(side="left", padx=(8, 0))
+        add_row(5, "公网回调地址", public_row)
+
+        tk.Label(
+            inner,
+            text=(
+                "配置步骤：\n"
+                "1. 在 KOOK 开发者后台 → 机器人 → 设置 → 机器人，连接模式切到 WebHook，"
+                "并填写「公网回调地址 + ?compress=0」。\n"
+                "2. 复制后台的 Verify Token（如开启了加密，再复制 Encrypt Key）填到这里。\n"
+                "3. 本机监听 HTTP 0.0.0.0:端口/路由，需要端口转发或 HTTPS 反向代理/内网穿透；"
+                "保存并应用后重启，后台点一次「重试」完成 Challenge。"
+            ),
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=900,
+            justify="left",
+        ).pack(anchor="w", pady=(14, 0))
+
+    def _copy_webhook_callback(self) -> None:
+        base = self.webhook_public_var.get().strip()
+        if not base:
+            messagebox.showinfo(
+                "KookBot", "请先填写公网回调地址。", parent=self.root
+            )
+            return
+        if "compress=" not in base:
+            base += ("&" if "?" in base else "?") + "compress=0"
+        self.root.clipboard_clear()
+        self.root.clipboard_append(base)
+        self.set_footer("已复制 Webhook 回调地址。")
+
     def _build_logs(self) -> None:
         bar = tk.Frame(self.log_tab, bg=BG)
         bar.pack(fill="x", padx=4, pady=(4, 8))
@@ -2225,8 +2365,9 @@ class KookBotSettingsApp:
             volume = int(self.music_volume_var.get())
             idle_leave = int(self.music_idle_var.get())
             max_queue = int(self.music_max_queue_var.get())
+            webhook_port = int(self.webhook_port_var.get())
         except ValueError:
-            messagebox.showerror("KookBot", "刷新间隔、音量、退房秒数和队列数量必须是整数。", parent=self.root)
+            messagebox.showerror("KookBot", "刷新间隔、音量、退房秒数、队列数量和 Webhook 端口必须是整数。", parent=self.root)
             return
         if not (60 <= interval <= 86400):
             messagebox.showerror("KookBot", "刷新间隔需要在 60 到 86400 秒之间。", parent=self.root)
@@ -2239,6 +2380,25 @@ class KookBotSettingsApp:
             return
         if not (1 <= max_queue <= 100):
             messagebox.showerror("KookBot", "队列数量需要在 1 到 100 之间。", parent=self.root)
+            return
+        if not (1 <= webhook_port <= 65535):
+            messagebox.showerror("KookBot", "Webhook 端口需要在 1 到 65535 之间。", parent=self.root)
+            return
+        connection_mode = (self.connection_mode_var.get() or "websocket").strip().lower()
+        if connection_mode not in {"websocket", "webhook"}:
+            messagebox.showerror("KookBot", "连接方式只能是 WebSocket 或 Webhook。", parent=self.root)
+            return
+        webhook_route = self.webhook_route_var.get().strip() or "/khl-wh"
+        if not webhook_route.startswith("/"):
+            webhook_route = "/" + webhook_route
+        verify_token = self.webhook_verify_var.get().strip()
+        encrypt_key = self.webhook_encrypt_var.get().strip()
+        if connection_mode == "webhook" and not verify_token:
+            messagebox.showerror(
+                "KookBot",
+                "Webhook 模式需要填写 Verify Token（在 KOOK 开发者后台的 WebHook 配置里）。",
+                parent=self.root,
+            )
             return
         source = SOURCE_VALUES.get(self.music_source_var.get(), "all")
         token_entry = self.bot_token_var.get().strip()
@@ -2265,11 +2425,31 @@ class KookBotSettingsApp:
             "KOOK_FRIEND_WELCOME_MESSAGE": friend_message,
             "GUI_START_MINIMIZED": "true" if self.start_minimized_var.get() else "false",
             "GUI_CLOSE_TO_TRAY": "true" if self.close_to_tray_var.get() else "false",
+            "KOOK_CONNECTION_MODE": connection_mode,
+            "KOOK_WEBHOOK_VERIFY_TOKEN": verify_token,
+            "KOOK_WEBHOOK_ENCRYPT_KEY": encrypt_key,
+            "KOOK_WEBHOOK_PORT": webhook_port,
+            "KOOK_WEBHOOK_ROUTE": webhook_route,
+            "KOOK_WEBHOOK_PUBLIC_URL": self.webhook_public_var.get().strip(),
         }
         if new_token:
             updates["KOOK_BOT_TOKEN"] = new_token
         if self.admin_ids_var.get().strip() == self._admin_saved:
             updates.pop("KOOK_ADMIN_IDS", None)
+        old_connection = (
+            (env_str("KOOK_CONNECTION_MODE", "websocket") or "websocket").strip().lower(),
+            env_str("KOOK_WEBHOOK_VERIFY_TOKEN").strip(),
+            env_str("KOOK_WEBHOOK_ENCRYPT_KEY").strip(),
+            env_int("KOOK_WEBHOOK_PORT", 5000, 1, 65535),
+            env_str("KOOK_WEBHOOK_ROUTE", "/khl-wh"),
+        )
+        connection_changed = (
+            connection_mode,
+            verify_token,
+            encrypt_key,
+            webhook_port,
+            webhook_route,
+        ) != old_connection
         try:
             update_env_file(updates)
         except OSError as exc:
@@ -2298,7 +2478,7 @@ class KookBotSettingsApp:
             return
         self.set_footer("配置已保存，正在自动应用…")
         self._last_log_signature = None
-        if token_changed:
+        if token_changed or connection_changed:
             self.restart_robot()
 
     # ------------------------------------------------------------------ polls

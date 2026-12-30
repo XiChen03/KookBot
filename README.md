@@ -32,6 +32,8 @@ THIRD_PARTY_NOTICES.txt  第三方组件说明
   多条每日定时计划（支持跨午夜），以及定时外显示/不显示默认游戏。
 - **持久在线**：WebSocket 自动重连，游戏状态独立定时刷新，Worker 由 GUI 守护；
   Worker 异常退出会自动重启。
+- **连接模式**：可在“连接”页选择 WebSocket（默认）或 Webhook（公网回调）；
+  Webhook 支持 Verify Token、可选 Encrypt Key、端口、路由和回调地址，二者互斥。
 - **真实语音点歌**：调用 KOOK 官方语音接口加入语音频道，用 FFmpeg 将音乐解码、
   Opus 编码并通过 RTP 推流，不是只发一个链接卡片。
 - **QQ 音乐 + 网易云**：搜索、选版本、队列、自动切歌、暂停/继续、停止、循环、
@@ -169,6 +171,41 @@ Token 输入框留空表示保持现有 Token；填写新 Token 并保存会自�
 - 机器人同一时间只能在一个语音频道播放；换频道前先 `停止`。
 - 点歌依赖 `ffmpeg.exe`，请保持它与 `KookBot.exe` 同目录。
 - 仅供个人/小圈子自用；音乐版权归各平台/权利人，使用公开接口时请遵守平台条款。
+
+## 连接模式（WebSocket / Webhook）
+
+默认使用 WebSocket 长连接，不需要公网端口。设置页新增「连接」页：
+
+- **WebSocket（直连，默认）**：和以前一样，适合没有公网入口的电脑/服务器。
+- **Webhook（公网回调）**：程序在本地监听 HTTP，由 KOOK 主动推送事件。
+  需要：
+  1. KOOK 开发者后台 → 机器人 → 设置 → 机器人，连接模式选择 **WebHook**，
+     填写公网回调地址，例如
+     `http://103.151.172.70:5000/khl-wh?compress=0`；
+  2. 把后台的 **Verify Token** 填入「连接」页；如果后台启用了消息加密，
+     再填 **Encrypt Key**；
+  3. 公网能访问本机的 Webhook 端口（云防火墙/安全组 + Windows 防火墙放行，
+     或使用 HTTPS 反向代理/内网穿透）；
+  4. 保存并应用，机器人重启后在后台点一次「重试」完成 Challenge 验证。
+
+注意：
+
+- WebSocket 和 WebHook 只能二选一，后台模式和 exe 里的模式必须一致；
+- 程序本地监听 `0.0.0.0:5000/khl-wh`，不负责公网 HTTPS 证书；如果公网入口是
+  HTTPS，请在前端做反向代理到本机 HTTP；
+- 回调地址末尾必须带 `?compress=0`（程序按未压缩方式接收）；
+- 不要把 Verify Token、Encrypt Key 或 `.env` 发给别人。
+
+对应 `.env` 配置：
+
+```ini
+KOOK_CONNECTION_MODE=websocket
+KOOK_WEBHOOK_VERIFY_TOKEN=
+KOOK_WEBHOOK_ENCRYPT_KEY=
+KOOK_WEBHOOK_PORT=5000
+KOOK_WEBHOOK_ROUTE=/khl-wh
+KOOK_WEBHOOK_PUBLIC_URL=http://103.151.172.70:5000/khl-wh
+```
 
 ## 配置
 
