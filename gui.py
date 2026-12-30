@@ -56,7 +56,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.17.0"
+APP_VERSION = "2.17.1"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -1905,7 +1905,7 @@ class KookBotSettingsApp:
         card = self._card(self.custom_tab)
         card.pack(fill="both", expand=True, padx=4, pady=4)
         inner = tk.Frame(card, bg=CARD)
-        inner.pack(fill="both", expand=True, padx=22, pady=20)
+        inner.pack(fill="both", expand=True, padx=22, pady=14)
         tk.Label(
             inner,
             text="自定义指令",
@@ -1931,29 +1931,11 @@ class KookBotSettingsApp:
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
         right = tk.Frame(body, bg=CARD)
         right.grid(row=0, column=1, sticky="nsew")
-        self.custom_tree = ttk.Treeview(
-            left,
-            columns=("command", "reply"),
-            show="headings",
-            height=11,
-            style="Game.Treeview",
-        )
-        self.custom_tree.heading("command", text="指令")
-        self.custom_tree.heading("reply", text="回复预览")
-        self.custom_tree.column("command", width=140, anchor="w")
-        self.custom_tree.column("reply", width=300, anchor="w")
-        self.custom_tree.pack(side="left", fill="both", expand=True)
-        scrollbar = ttk.Scrollbar(
-            left, orient="vertical", command=self.custom_tree.yview
-        )
-        scrollbar.pack(side="right", fill="y")
-        self.custom_tree.configure(yscrollcommand=scrollbar.set)
-        self.custom_tree.bind("<<TreeviewSelect>>", self._on_custom_select)
         left_buttons = tk.Frame(left, bg=CARD)
-        left_buttons.pack(fill="x", pady=(10, 0))
+        left_buttons.pack(side="bottom", fill="x", pady=(10, 0))
         ttk.Button(
             left_buttons,
-            text="新增 / 清空表单",
+            text="清空表单",
             style="Small.TButton",
             command=self._custom_new,
         ).pack(side="left")
@@ -1963,6 +1945,26 @@ class KookBotSettingsApp:
             style="Small.TButton",
             command=self._custom_delete,
         ).pack(side="left", padx=(8, 0))
+        tree_frame = tk.Frame(left, bg=CARD)
+        tree_frame.pack(side="top", fill="both", expand=True)
+        self.custom_tree = ttk.Treeview(
+            tree_frame,
+            columns=("command", "reply"),
+            show="headings",
+            height=8,
+            style="Game.Treeview",
+        )
+        self.custom_tree.heading("command", text="指令")
+        self.custom_tree.heading("reply", text="回复预览")
+        self.custom_tree.column("command", width=140, anchor="w")
+        self.custom_tree.column("reply", width=300, anchor="w")
+        self.custom_tree.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self.custom_tree.yview
+        )
+        scrollbar.pack(side="right", fill="y")
+        self.custom_tree.configure(yscrollcommand=scrollbar.set)
+        self.custom_tree.bind("<<TreeviewSelect>>", self._on_custom_select)
         tk.Label(
             right, text="指令", bg=CARD, fg=TEXT, font=self.font_ui
         ).pack(anchor="w")
@@ -1974,7 +1976,7 @@ class KookBotSettingsApp:
         ).pack(anchor="w")
         self.custom_reply_text = tk.Text(
             right,
-            height=11,
+            height=8,
             wrap="word",
             font=self.font_ui,
             bg=CARD,
@@ -1985,12 +1987,20 @@ class KookBotSettingsApp:
             highlightcolor=ACCENT,
         )
         self.custom_reply_text.pack(fill="both", expand=True, pady=(4, 12))
+        right_buttons = tk.Frame(right, bg=CARD)
+        right_buttons.pack(anchor="w")
         ttk.Button(
-            right,
-            text="保存 / 更新",
+            right_buttons,
+            text="添加指令",
             style="Small.TButton",
-            command=self._custom_save,
-        ).pack(anchor="w")
+            command=self._custom_add,
+        ).pack(side="left")
+        ttk.Button(
+            right_buttons,
+            text="保存修改",
+            style="Small.TButton",
+            command=self._custom_update,
+        ).pack(side="left", padx=(8, 0))
         tk.Label(
             right,
             textvariable=self.custom_command_status_var,
@@ -1999,7 +2009,7 @@ class KookBotSettingsApp:
             font=self.font_small,
             justify="left",
             wraplength=420,
-        ).pack(anchor="w", pady=(10, 0))
+        ).pack(anchor="w", pady=(8, 0))
         self._refresh_custom_tree()
 
     def _refresh_custom_tree(self) -> None:
@@ -2038,9 +2048,11 @@ class KookBotSettingsApp:
         if self.custom_tree is not None:
             for item in self.custom_tree.selection():
                 self.custom_tree.selection_remove(item)
-        self.custom_command_status_var.set("填写指令和回复内容后点击“保存 / 更新”。")
+        self.custom_command_status_var.set(
+            "填写指令和回复内容后点击“添加指令”；修改已有指令先选中再点“保存修改”。"
+        )
 
-    def _custom_save(self) -> None:
+    def _custom_values(self) -> tuple[str, str] | None:
         command = self.custom_command_var.get().strip()
         reply = (
             self.custom_reply_text.get("1.0", "end").strip()
@@ -2052,15 +2064,60 @@ class KookBotSettingsApp:
             return
         if not reply:
             messagebox.showerror("KookBot", "回复内容不能为空。", parent=self.root)
+            return None
+        return command, reply
+
+    def _custom_add(self) -> None:
+        values = self._custom_values()
+        if values is None:
             return
+        command, reply = values
+        duplicate = next(
+            (
+                entry
+                for entry in self._custom_commands
+                if str(entry.get("command") or "").casefold() == command.casefold()
+            ),
+            None,
+        )
+        if duplicate is not None:
+            messagebox.showerror(
+                "KookBot",
+                "这个指令已经存在，请先选中它，再点“保存修改”。",
+                parent=self.root,
+            )
+            return
+        self._custom_commands.append({"command": command, "reply": reply})
+        save_custom_commands(self._custom_commands)
+        self._refresh_custom_tree()
+        index = len(self._custom_commands) - 1
+        tree = self.custom_tree
+        if tree is not None:
+            tree.selection_set(str(index))
+            tree.see(str(index))
+        self.custom_command_status_var.set(
+            f"已添加“{command}”，当前共 {len(self._custom_commands)} 条指令。"
+        )
+
+    def _custom_update(self) -> None:
         tree = self.custom_tree
         selected = tree.selection() if tree is not None else ()
-        index: int | None = None
-        if selected:
-            try:
-                index = int(selected[0])
-            except (TypeError, ValueError):
-                index = None
+        if not selected:
+            messagebox.showinfo(
+                "KookBot", "请先选中要修改的指令。", parent=self.root
+            )
+            return
+        tree = self.custom_tree
+        try:
+            index = int(selected[0])
+        except (TypeError, ValueError):
+            return
+        if index < 0 or index >= len(self._custom_commands):
+            return
+        values = self._custom_values()
+        if values is None:
+            return
+        command, reply = values
         duplicate = next(
             (
                 i
@@ -2073,22 +2130,18 @@ class KookBotSettingsApp:
         if duplicate is not None:
             messagebox.showerror(
                 "KookBot",
-                "这个指令已经存在，请选中它后修改回复内容。",
+                "这个指令已经被另一条占用，请换一个指令名。",
                 parent=self.root,
             )
             return
-        if index is not None and 0 <= index < len(self._custom_commands):
-            self._custom_commands[index] = {"command": command, "reply": reply}
-        else:
-            self._custom_commands.append({"command": command, "reply": reply})
-            index = len(self._custom_commands) - 1
+        self._custom_commands[index] = {"command": command, "reply": reply}
         save_custom_commands(self._custom_commands)
         self._refresh_custom_tree()
-        if tree is not None and index is not None:
+        if tree is not None:
             tree.selection_set(str(index))
             tree.see(str(index))
         self.custom_command_status_var.set(
-            f"已保存 {len(self._custom_commands)} 条指令。机器人会自动读取，无需重启。"
+            f"已修改“{command}”，当前共 {len(self._custom_commands)} 条指令。"
         )
 
     def _custom_delete(self) -> None:
