@@ -54,7 +54,7 @@ from worker_supervisor import WorkerSupervisor
 
 logger = logging.getLogger("kook-game.gui")
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.10.0"
 
 BG = "#FFF4F9"
 CARD = "#FFFFFF"
@@ -203,6 +203,7 @@ class KookBotSettingsApp:
         self.bot_token_var = tk.StringVar()
         self.show_token_var = tk.BooleanVar(value=False)
         self.token_status_var = tk.StringVar()
+        self.token_entries: list[ttk.Entry] = []
         self.friend_auto_accept_var = tk.BooleanVar(
             value=env_bool("KOOK_AUTO_ACCEPT_FRIENDS", False)
         )
@@ -1334,8 +1335,11 @@ class KookBotSettingsApp:
         )
 
     def _toggle_token_visibility(self) -> None:
-        if hasattr(self, "token_entry"):
-            self.token_entry.config(show="" if self.show_token_var.get() else "*")
+        for entry in self.token_entries:
+            try:
+                entry.config(show="" if self.show_token_var.get() else "*")
+            except tk.TclError:
+                pass
 
     def _load_current_token(self) -> None:
         token = env_str("KOOK_BOT_TOKEN", "").strip()
@@ -1939,62 +1943,16 @@ class KookBotSettingsApp:
         right.grid(row=0, column=1, sticky="nsew", padx=(9, 0))
         token_inner = tk.Frame(right, bg=CARD)
         token_inner.pack(fill="both", expand=True, padx=20, pady=18)
-        tk.Label(token_inner, text="Bot Token 与安全", bg=CARD, fg=TEXT, font=self.font_h2).pack(anchor="w")
+        tk.Label(token_inner, text="好友申请", bg=CARD, fg=TEXT, font=self.font_h2).pack(anchor="w")
         tk.Label(
             token_inner,
-            text="Token 输入框默认留空，不显示已保存值；留空保存不会覆盖。",
+            text="自动处理待处理的好友申请；Bot Token 已移到「连接」页。",
             bg=CARD,
             fg=MUTED,
             font=self.font_small,
             wraplength=380,
             justify="left",
-        ).pack(anchor="w", pady=(4, 10))
-        tk.Label(token_inner, text="Bot Token", bg=CARD, fg=TEXT, font=self.font_ui).pack(anchor="w")
-        token_row = tk.Frame(token_inner, bg=CARD)
-        token_row.pack(fill="x", pady=(4, 0))
-        self.token_entry = ttk.Entry(
-            token_row, textvariable=self.bot_token_var, show="*"
-        )
-        self.token_entry.pack(side="left", fill="x", expand=True)
-        ttk.Checkbutton(
-            token_row,
-            text="显示",
-            variable=self.show_token_var,
-            style="Card.TCheckbutton",
-            command=self._toggle_token_visibility,
-        ).pack(side="left", padx=(8, 0))
-        tk.Label(
-            token_inner,
-            textvariable=self.token_status_var,
-            bg=CARD,
-            fg=TEXT,
-            font=self.font_small,
-        ).pack(anchor="w", pady=(6, 0))
-        token_actions = tk.Frame(token_inner, bg=CARD)
-        token_actions.pack(fill="x", pady=(8, 0))
-        ttk.Button(
-            token_actions,
-            text="读取当前",
-            style="Small.TButton",
-            command=self._load_current_token,
-        ).pack(side="left")
-        ttk.Button(
-            token_actions,
-            text="清除已保存",
-            style="Small.TButton",
-            command=self._clear_saved_token,
-        ).pack(side="left", padx=(6, 0))
-        tk.Label(
-            token_inner,
-            text="填新 Token 并保存会自动重启；Token 在 .env，请勿外传。",
-            bg=CARD,
-            fg=MUTED,
-            font=self.font_small,
-            wraplength=380,
-            justify="left",
-        ).pack(anchor="w", pady=(10, 0))
-        tk.Frame(token_inner, height=1, bg=BORDER).pack(fill="x", pady=10)
-        tk.Label(token_inner, text="好友申请", bg=CARD, fg=TEXT, font=self.font_bold).pack(anchor="w")
+        ).pack(anchor="w", pady=(4, 6))
         ttk.Checkbutton(
             token_inner,
             text="自动同意好友申请",
@@ -2040,11 +1998,76 @@ class KookBotSettingsApp:
             font=self.font_small,
         ).pack(anchor="w", pady=(4, 0))
 
+    def _build_token_section(self, parent: tk.Frame) -> tk.Frame:
+        section = tk.Frame(parent, bg=CARD)
+        tk.Label(section, text="Bot Token", bg=CARD, fg=TEXT, font=self.font_h2).pack(anchor="w")
+        tk.Label(
+            section,
+            text="输入框默认留空，不显示已保存值；留空保存不会覆盖。",
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=260,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 8))
+        token_row = tk.Frame(section, bg=CARD)
+        token_row.pack(fill="x")
+        entry = ttk.Entry(token_row, textvariable=self.bot_token_var, show="*")
+        entry.pack(side="left", fill="x", expand=True)
+        self.token_entries.append(entry)
+        ttk.Checkbutton(
+            token_row,
+            text="显示",
+            variable=self.show_token_var,
+            style="Card.TCheckbutton",
+            command=self._toggle_token_visibility,
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            section,
+            textvariable=self.token_status_var,
+            bg=CARD,
+            fg=TEXT,
+            font=self.font_small,
+        ).pack(anchor="w", pady=(6, 0))
+        actions = tk.Frame(section, bg=CARD)
+        actions.pack(fill="x", pady=(8, 0))
+        ttk.Button(
+            actions,
+            text="读取当前",
+            style="Small.TButton",
+            command=self._load_current_token,
+        ).pack(side="left")
+        ttk.Button(
+            actions,
+            text="清除已保存",
+            style="Small.TButton",
+            command=self._clear_saved_token,
+        ).pack(side="left", padx=(6, 0))
+        tk.Label(
+            section,
+            text="填新 Token 并保存会自动重启；Token 在 .env，请勿外传。",
+            bg=CARD,
+            fg=MUTED,
+            font=self.font_small,
+            wraplength=260,
+            justify="left",
+        ).pack(anchor="w", pady=(8, 0))
+        return section
+
+    def _on_connection_mode_changed(self) -> None:
+        mode = (self.connection_mode_var.get() or "websocket").strip().lower()
+        for panel in (self.websocket_panel, self.webhook_panel):
+            if panel is not None:
+                panel.pack_forget()
+        panel = self.webhook_panel if mode == "webhook" else self.websocket_panel
+        if panel is not None:
+            panel.pack(fill="both", expand=True)
+
     def _build_connection(self) -> None:
         card = self._card(self.connection_tab)
         card.pack(fill="both", expand=True, padx=4, pady=4)
         inner = tk.Frame(card, bg=CARD)
-        inner.pack(fill="both", expand=True, padx=22, pady=20)
+        inner.pack(fill="both", expand=True, padx=22, pady=18)
         tk.Label(
             inner, text="连接模式", bg=CARD, fg=TEXT, font=self.font_h2
         ).pack(anchor="w")
@@ -2056,30 +2079,19 @@ class KookBotSettingsApp:
             font=self.font_small,
             wraplength=900,
             justify="left",
-        ).pack(anchor="w", pady=(4, 14))
-
-        grid = tk.Frame(inner, bg=CARD)
-        grid.pack(fill="x")
-        grid.grid_columnconfigure(1, weight=1)
-
-        def add_row(row: int, label: str, widget: tk.Widget) -> None:
-            tk.Label(
-                grid,
-                text=label,
-                bg=CARD,
-                fg=TEXT,
-                font=self.font_ui,
-                anchor="w",
-            ).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 14))
-            widget.grid(row=row, column=1, sticky="w", pady=4)
-
-        mode_row = tk.Frame(grid, bg=CARD)
+        ).pack(anchor="w", pady=(4, 12))
+        mode_row = tk.Frame(inner, bg=CARD)
+        mode_row.pack(anchor="w")
+        tk.Label(
+            mode_row, text="连接方式", bg=CARD, fg=TEXT, font=self.font_ui
+        ).pack(side="left", padx=(0, 12))
         ttk.Radiobutton(
             mode_row,
             text="WebSocket（直连，默认）",
             variable=self.connection_mode_var,
             value="websocket",
             style="Card.TRadiobutton",
+            command=self._on_connection_mode_changed,
         ).pack(side="left")
         ttk.Radiobutton(
             mode_row,
@@ -2087,13 +2099,40 @@ class KookBotSettingsApp:
             variable=self.connection_mode_var,
             value="webhook",
             style="Card.TRadiobutton",
+            command=self._on_connection_mode_changed,
         ).pack(side="left", padx=(18, 0))
-        add_row(0, "连接方式", mode_row)
-        add_row(
-            1,
+
+        mode_holder = tk.Frame(inner, bg=CARD)
+        mode_holder.pack(fill="both", expand=True, pady=(12, 0))
+        self.websocket_panel = tk.Frame(mode_holder, bg=CARD)
+        token_ws = self._build_token_section(self.websocket_panel)
+        token_ws.pack(anchor="nw")
+
+        self.webhook_panel = tk.Frame(mode_holder, bg=CARD)
+        columns = tk.Frame(self.webhook_panel, bg=CARD)
+        columns.pack(fill="x")
+        token_webhook = self._build_token_section(columns)
+        token_webhook.pack(side="left", fill="y", padx=(0, 28))
+        webhook_fields = tk.Frame(columns, bg=CARD)
+        webhook_fields.pack(side="left", fill="x", expand=True)
+        webhook_fields.grid_columnconfigure(1, weight=1)
+
+        def add_webhook_row(row: int, label: str, widget: tk.Widget) -> None:
+            tk.Label(
+                webhook_fields,
+                text=label,
+                bg=CARD,
+                fg=TEXT,
+                font=self.font_ui,
+                anchor="w",
+            ).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 12))
+            widget.grid(row=row, column=1, sticky="w", pady=4)
+
+        add_webhook_row(
+            0,
             "Webhook 本地端口",
             ttk.Spinbox(
-                grid,
+                webhook_fields,
                 from_=1,
                 to=65535,
                 increment=1,
@@ -2101,24 +2140,24 @@ class KookBotSettingsApp:
                 textvariable=self.webhook_port_var,
             ),
         )
-        add_row(
-            2,
+        add_webhook_row(
+            1,
             "回调路由",
-            ttk.Entry(grid, textvariable=self.webhook_route_var, width=32),
+            ttk.Entry(webhook_fields, textvariable=self.webhook_route_var, width=30),
         )
-        add_row(
-            3,
+        add_webhook_row(
+            2,
             "Verify Token",
-            ttk.Entry(grid, textvariable=self.webhook_verify_var, width=58),
+            ttk.Entry(webhook_fields, textvariable=self.webhook_verify_var, width=44),
         )
-        add_row(
-            4,
+        add_webhook_row(
+            3,
             "Encrypt Key（可选）",
-            ttk.Entry(grid, textvariable=self.webhook_encrypt_var, width=58),
+            ttk.Entry(webhook_fields, textvariable=self.webhook_encrypt_var, width=44),
         )
-        public_row = tk.Frame(grid, bg=CARD)
+        public_row = tk.Frame(webhook_fields, bg=CARD)
         ttk.Entry(
-            public_row, textvariable=self.webhook_public_var, width=58
+            public_row, textvariable=self.webhook_public_var, width=44
         ).pack(side="left")
         ttk.Button(
             public_row,
@@ -2126,10 +2165,10 @@ class KookBotSettingsApp:
             style="Small.TButton",
             command=self._copy_webhook_callback,
         ).pack(side="left", padx=(8, 0))
-        add_row(5, "公网回调地址", public_row)
+        add_webhook_row(4, "公网回调地址", public_row)
 
         tk.Label(
-            inner,
+            self.webhook_panel,
             text=(
                 "配置步骤：\n"
                 "1. 在 KOOK 开发者后台 → 机器人 → 设置 → 机器人，连接模式切到 WebHook，"
@@ -2143,7 +2182,8 @@ class KookBotSettingsApp:
             font=self.font_small,
             wraplength=900,
             justify="left",
-        ).pack(anchor="w", pady=(14, 0))
+        ).pack(anchor="w", pady=(10, 0))
+        self._on_connection_mode_changed()
 
     def _copy_webhook_callback(self) -> None:
         base = self.webhook_public_var.get().strip()
